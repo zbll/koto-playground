@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":src:database"))
     implementation(project(":src:container"))
     implementation(project(":src:redis"))
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.17.2")
     testImplementation(kotlin("test"))
 }
 

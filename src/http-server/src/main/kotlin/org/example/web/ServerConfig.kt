@@ -6,6 +6,7 @@ import java.util.Properties
 data class ServerConfig(
     val port: Int,
     val maxLogBodyLength: Int,
+    val threads: Int,
 ) {
     companion object {
         /** 读取模块配置，缺省回退到内置默认 */
@@ -16,6 +17,7 @@ data class ServerConfig(
             return ServerConfig(
                 port = props.getProperty("server.port", "8080").toInt(),
                 maxLogBodyLength = props.getProperty("log.max-body-length", "500").toInt(),
+                threads = props.getProperty("server.threads", "4").toInt(),
             )
         }
     }

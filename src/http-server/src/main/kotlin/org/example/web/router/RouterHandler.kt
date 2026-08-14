@@ -17,8 +17,11 @@ class RouterHandler(
     override fun handle(exchange: HttpExchange) {
         val method = exchange.requestMethod
         val path = exchange.requestURI.path
-        // 先缓存请求体：controller 通过包装后的 exchange 仍能读到完整入参
-        val requestBody = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
+        // 先缓存请求体（带大小上限）；controller 通过包装后的 exchange 仍能读到完整入参
+        val requestBody = readBodyLimited(exchange) ?: run {
+            respond(exchange, Response(413, """{"error":"请求体过大"}"""))
+            return
+        }
         val cachedExchange = CachedHttpExchange(exchange, requestBody.toByteArray(Charsets.UTF_8))
 
         // 请求前拦截：任一拦截器返回非 null 即短路，不再执行后续拦截器和 controller
@@ -39,6 +42,15 @@ class RouterHandler(
         respond(exchange, applyAfterChain(cachedExchange, dispatched))
     }
 
+    /** 读取请求体并限制大小：Content-Length 超限或累计读取超限返回 null（防 DoS） */
+    private fun readBodyLimited(exchange: HttpExchange): String? {
+        val contentLength = exchange.requestHeaders.getFirst("Content-Length")?.toLongOrNull()
+        if (contentLength != null && contentLength > MAX_BODY_BYTES) return null
+        val bytes = exchange.requestBody.readNBytes(MAX_BODY_BYTES + 1)
+        if (bytes.size > MAX_BODY_BYTES) return null
+        return bytes.toString(Charsets.UTF_8)
+    }
+
     /** 请求后拦截：链式传递，每个拦截器的返回值作为下一个的输入；出错即中断并返回 500 */
     private fun applyAfterChain(exchange: HttpExchange, initial: Response): Response {
         var response = initial
@@ -56,8 +68,14 @@ class RouterHandler(
     private fun respond(exchange: HttpExchange, response: Response) {
         val bytes = response.body.toByteArray(Charsets.UTF_8)
         exchange.responseHeaders.set("Content-Type", response.contentType)
+        exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
         exchange.sendResponseHeaders(response.status, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
         exchange.close()
+    }
+
+    companion object {
+        /** 请求体大小上限（字节），超过直接拒绝 */
+        const val MAX_BODY_BYTES = 8 * 1024
     }
 }

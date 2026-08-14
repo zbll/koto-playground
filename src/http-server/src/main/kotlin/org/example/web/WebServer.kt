@@ -7,6 +7,8 @@ import org.example.web.interceptor.Interceptor
 import org.example.web.router.Router
 import org.example.web.router.RouterHandler
 import java.net.InetSocketAddress
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * 轻量 HTTP 服务器封装：绑定端口、注册 controller、启动/停止。
@@ -21,6 +23,7 @@ class WebServer(
     private val router = Router()
     private val interceptors = mutableListOf<Interceptor>()
     private var server: HttpServer? = null
+    private var executor: ExecutorService? = null
 
     /** 注册一个 controller 并返回自身，支持链式调用 */
     fun register(controller: Any): WebServer {
@@ -34,12 +37,21 @@ class WebServer(
         return this
     }
 
-    /** 绑定端口并启动服务，同时注册 JVM 关闭钩子 */
+    /** 注册自定义错误处理器，覆盖框架默认的 404/400/500 返回值 */
+    fun errorHandler(handler: ErrorHandler): WebServer {
+        router.errorHandler(handler)
+        return this
+    }
+
+    /** 绑定端口并启动服务，同时注册 JVM 关闭钩子；用有界线程池避免单线程串行 */
     fun start(): WebServer {
         require(server == null) { "服务器已启动，不能重复启动" }
         val httpServer = HttpServer.create(InetSocketAddress(port), 0)
+        val executor = Executors.newFixedThreadPool(ServerConfig.load().threads)
+        httpServer.setExecutor(executor)
         httpServer.createContext("/", RouterHandler(router, interceptors.toList()))
         httpServer.start()
+        this.executor = executor
         server = httpServer
         logger.info { "服务已启动，地址 http://localhost:${actualPort()}" }
 
@@ -58,6 +70,8 @@ class WebServer(
     fun stop() {
         server?.let {
             it.stop(0)
+            executor?.shutdown()
+            executor = null
             logger.info { "服务已停止" }
             server = null
         }

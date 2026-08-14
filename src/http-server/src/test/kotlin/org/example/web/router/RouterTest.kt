@@ -1,6 +1,7 @@
 package org.example.web.router
 
 import com.sun.net.httpserver.HttpExchange
+import org.example.web.ErrorHandler
 import org.example.web.Response
 import org.example.web.annotation.DeleteMapping
 import org.example.web.annotation.GetMapping
@@ -108,5 +109,20 @@ class RouterTest {
                 register(ApiController())
             }
         }
+    }
+
+    @Test
+    fun `自定义 errorHandler 覆盖 404 返回值`() {
+        val custom = object : ErrorHandler {
+            override fun notFound(exchange: HttpExchange?): Response =
+                Response(404, """{"error":"自定义 not found"}""")
+        }
+        val router = Router().apply {
+            errorHandler(custom)
+            register(FakeController())
+        }
+        val response = router.dispatch("GET", "/nope", null)
+        assertEquals(404, response.status)
+        assertEquals("""{"error":"自定义 not found"}""", response.body)
     }
 }

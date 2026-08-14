@@ -1,8 +1,8 @@
 package org.example.controller
 
-import com.sun.net.httpserver.HttpExchange
 import org.example.Json
 import org.example.container.annotation.Controller
+import org.example.model.CreateMessageRequest
 import org.example.service.MessageService
 import org.example.web.Response
 import org.example.web.annotation.GetMapping
@@ -12,7 +12,7 @@ import java.time.LocalDateTime
 
 /**
  * 表现层：用注解绑定路由，处理 HTTP 请求、解析输入，调用 Service。
- * 方法签名约定：返回 Response；参数 0 个或 1 个 HttpExchange（需要读请求体时）。
+ * 方法签名约定：返回 Response；参数 0 个、1 个 HttpExchange，或 1 个 DTO（自动绑定）。
  */
 @Controller
 @RequestMapping("/api")
@@ -36,15 +36,14 @@ class MessageController(private val service: MessageService) {
     fun list(): Response = Response(200, Json.messagesToJson(service.listMessages()))
 
     @PostMapping("/messages")
-    fun create(exchange: HttpExchange): Response {
-        val body = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
-        val text = Json.extractField(body, "message")
-        if (text == null) {
+    fun create(request: CreateMessageRequest): Response {
+        val text = request.text
+        if (text.isNullOrBlank()) {
             return Response(400, """{"error":"缺少 message 字段"}""")
         }
         return try {
             val message = service.addMessage(text)
-            Response(201, """{"id":${message.id},"text":"${message.text}"}""")
+            Response(201, Json.messageToJson(message))
         } catch (e: IllegalArgumentException) {
             Response(400, """{"error":"${e.message}"}""")
         }
