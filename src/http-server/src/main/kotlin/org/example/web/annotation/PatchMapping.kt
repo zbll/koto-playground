@@ -1,6 +1,21 @@
 package org.example.web.annotation
 
-/** 绑定 PATCH 请求到方法的路由注解 */
+/**
+ * 绑定 PATCH 请求到方法的路由注解。
+ *
+ * 标注在 controller 方法上，将该方法注册为处理指定路径的 PATCH 请求；
+ * 若类上同时标有 [RequestMapping]，实际路由路径为类前缀 + 本路径。
+ *
+ * 使用示例：
+ * ```
+ * @PatchMapping("/messages/1")
+ * fun patch(): Response = Response(200, "{}")
+ * ```
+ *
+ * 注意：路由为精确匹配，不支持路径参数占位符。
+ *
+ * @param path 路由路径，以 / 开头（如 "/messages/1"）
+ */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.RUNTIME)
 annotation class PatchMapping(val path: String)
