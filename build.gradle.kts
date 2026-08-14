@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":src:http-server"))
     implementation(project(":src:database"))
     implementation(project(":src:container"))
+    implementation(project(":src:redis"))
     testImplementation(kotlin("test"))
 }
 

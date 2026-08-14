@@ -33,4 +33,12 @@ class DatabaseManagerTest {
             assertEquals(1, one)
         }
     }
+
+    @Test
+    fun `load 指定名字读取对应配置文件`() {
+        val config = DatabaseConfig.load("test")
+        assertEquals("jdbc:mysql://test-db:3306/testdb?useSSL=false", config.url)
+        assertEquals("testuser", config.user)
+        assertEquals("testpass", config.password)
+    }
 }

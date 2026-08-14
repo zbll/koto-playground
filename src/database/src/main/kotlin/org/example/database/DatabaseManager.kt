@@ -13,10 +13,19 @@ data class DatabaseConfig(
     val maxPoolSize: Int = 10,
 ) {
     companion object {
-        /** 从 classpath 的 database.properties 读取连接参数，缺省回退到本地默认 */
-        fun load(): DatabaseConfig {
+        private const val DEFAULT_FILE = "database.properties"
+
+        /** 读取默认配置 database.properties */
+        fun load(): DatabaseConfig = load("")
+
+        /**
+         * 读取指定名字的配置：load("orders") 对应 database-orders.properties，
+         * 支持多套数据库连接配置。name 为空时读取默认文件。
+         */
+        fun load(name: String): DatabaseConfig {
+            val fileName = if (name.isBlank()) DEFAULT_FILE else "database-$name.properties"
             val props = Properties().apply {
-                DatabaseConfig::class.java.getResourceAsStream("/database.properties")?.use { load(it) }
+                DatabaseConfig::class.java.getResourceAsStream("/$fileName")?.use { load(it) }
             }
             return DatabaseConfig(
                 url = props.getProperty(
