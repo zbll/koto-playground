@@ -2,16 +2,20 @@ package org.example.controller
 
 import com.sun.net.httpserver.HttpExchange
 import org.example.Json
+import org.example.container.annotation.Controller
 import org.example.service.MessageService
 import org.example.web.Response
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PostMapping
+import org.example.web.annotation.RequestMapping
 import java.time.LocalDateTime
 
 /**
  * 表现层：用注解绑定路由，处理 HTTP 请求、解析输入，调用 Service。
  * 方法签名约定：返回 Response；参数 0 个或 1 个 HttpExchange（需要读请求体时）。
  */
+@Controller
+@RequestMapping("/api")
 class MessageController(private val service: MessageService) {
 
     @GetMapping("/")

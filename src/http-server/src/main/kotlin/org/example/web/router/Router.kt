@@ -2,8 +2,12 @@ package org.example.web.router
 
 import com.sun.net.httpserver.HttpExchange
 import org.example.web.Response
+import org.example.web.annotation.DeleteMapping
 import org.example.web.annotation.GetMapping
+import org.example.web.annotation.PatchMapping
 import org.example.web.annotation.PostMapping
+import org.example.web.annotation.PutMapping
+import org.example.web.annotation.RequestMapping
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 
@@ -29,22 +33,25 @@ data class Route(
 
 /**
  * 注解路由注册与分发。
- * 用 Java 反射扫描方法上的 @GetMapping/@PostMapping 构建路由表，零依赖。
+ * 用 Java 反射扫描类级 @RequestMapping 前缀与方法上的路由注解构建路由表，零依赖。
  */
 class Router {
 
     private val routes = mutableListOf<Route>()
 
-    /** 注册一个 controller 对象，扫描其方法上的路由注解并校验签名 */
+    /** 注册一个 controller 对象，读取类级前缀并把方法路由拼接为完整路径 */
     fun register(controller: Any) {
+        // 类级 @RequestMapping 提供路径前缀；无前缀时保持方法原始路径
+        val prefix = controller.javaClass.getAnnotation(RequestMapping::class.java)?.path ?: ""
         for (method in controller.javaClass.methods) {
             val (httpMethod, path) = findMapping(method) ?: continue
-            require(routes.none { it.httpMethod == httpMethod && it.path == path }) {
-                "路由冲突：$httpMethod $path"
+            val fullPath = prefix + path
+            require(routes.none { it.httpMethod == httpMethod && it.path == fullPath }) {
+                "路由冲突：$httpMethod $fullPath"
             }
             validateSignature(method)
             method.trySetAccessible() // 允许反射调用非 public 类上的方法（如测试内定义的 controller）
-            routes += Route(httpMethod, path, controller, method)
+            routes += Route(httpMethod, fullPath, controller, method)
         }
     }
 
@@ -64,6 +71,9 @@ class Router {
     private fun findMapping(method: Method): Pair<String, String>? {
         method.getAnnotation(GetMapping::class.java)?.let { return "GET" to it.path }
         method.getAnnotation(PostMapping::class.java)?.let { return "POST" to it.path }
+        method.getAnnotation(PutMapping::class.java)?.let { return "PUT" to it.path }
+        method.getAnnotation(DeleteMapping::class.java)?.let { return "DELETE" to it.path }
+        method.getAnnotation(PatchMapping::class.java)?.let { return "PATCH" to it.path }
         return null
     }
 

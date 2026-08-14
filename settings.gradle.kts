@@ -8,3 +8,5 @@ include("src:http-server")
 findProject(":src:http-server")?.name = "http-server"
 include("src:database")
 findProject(":src:database")?.name = "database"
+include("src:container")
+findProject(":src:container")?.name = "container"

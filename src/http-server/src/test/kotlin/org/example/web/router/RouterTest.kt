@@ -2,8 +2,12 @@ package org.example.web.router
 
 import com.sun.net.httpserver.HttpExchange
 import org.example.web.Response
+import org.example.web.annotation.DeleteMapping
 import org.example.web.annotation.GetMapping
+import org.example.web.annotation.PatchMapping
 import org.example.web.annotation.PostMapping
+import org.example.web.annotation.PutMapping
+import org.example.web.annotation.RequestMapping
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,6 +23,27 @@ private class FakeController {
 
     @PostMapping("/items")
     fun create(exchange: HttpExchange?): Response = Response(201, "created")
+}
+
+/** 带类级路径前缀的 controller：方法路径自动拼接 /api */
+@RequestMapping("/api")
+private class ApiController {
+
+    @GetMapping("/items")
+    fun items(): Response = Response(200, "api-items")
+}
+
+/** 使用 PUT/DELETE/PATCH 方法注解的 controller */
+private class RestController {
+
+    @PutMapping("/resource")
+    fun update(): Response = Response(200, "updated")
+
+    @DeleteMapping("/resource")
+    fun delete(): Response = Response(200, "deleted")
+
+    @PatchMapping("/resource")
+    fun patch(): Response = Response(200, "patched")
 }
 
 class RouterTest {
@@ -52,6 +77,35 @@ class RouterTest {
             Router().apply {
                 register(FakeController())
                 register(FakeController())
+            }
+        }
+    }
+
+    @Test
+    fun `类级前缀拼接方法路径`() {
+        val router = Router().apply { register(ApiController()) }
+        assertEquals(200, router.dispatch("GET", "/api/items", null).status)
+        assertEquals("api-items", router.dispatch("GET", "/api/items", null).body)
+        // 未加前缀的原始路径不应命中
+        assertEquals(404, router.dispatch("GET", "/items", null).status)
+    }
+
+    @Test
+    fun `PUT DELETE PATCH 注解可注册并分发`() {
+        val router = Router().apply { register(RestController()) }
+        assertEquals("updated", router.dispatch("PUT", "/resource", null).body)
+        assertEquals("deleted", router.dispatch("DELETE", "/resource", null).body)
+        assertEquals("patched", router.dispatch("PATCH", "/resource", null).body)
+        // 未注册的 GET 应 404
+        assertEquals(404, router.dispatch("GET", "/resource", null).status)
+    }
+
+    @Test
+    fun `类级前缀下路由冲突检测`() {
+        assertFailsWith<IllegalArgumentException> {
+            Router().apply {
+                register(ApiController())
+                register(ApiController())
             }
         }
     }

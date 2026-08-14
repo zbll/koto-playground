@@ -1,11 +1,13 @@
 package org.example.service
 
+import org.example.container.annotation.Service
 import org.example.model.Message
 import org.example.repository.MessageRepository
 
 /**
  * 业务层：留言业务规则。校验不通过抛 IllegalArgumentException，由表现层转 HTTP 状态码。
  */
+@Service
 class MessageService(
     private val repository: MessageRepository,
     private val maxMessageLength: Int = MAX_MESSAGE_LENGTH,
