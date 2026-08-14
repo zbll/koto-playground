@@ -64,6 +64,33 @@ private class RequiredController {
     fun required(request: RequiredDto): Response = Response(200, """{"name":"${request.name}"}""")
 }
 
+/** 嵌套结构绑定测试：对象套对象 / 数组套对象 / 对象套数组 */
+private data class UserDto(
+    @RequestField("name") val name: String?,
+    @RequestField("age") val age: Int?,
+)
+
+private data class TagDto(
+    @RequestField("label", required = true) val label: String?,
+)
+
+private data class NestedRequest(
+    @RequestField("user") val user: UserDto?,
+    @RequestField("tags") val tags: List<TagDto>?,
+    @RequestField("ids") val ids: List<Int>?,
+)
+
+private class NestedController {
+
+    @PostMapping("/nested")
+    fun nested(request: NestedRequest): Response {
+        val user = request.user?.let { "${it.name}/${it.age}" } ?: "null"
+        val tags = request.tags?.joinToString(",") { it.label ?: "-" } ?: "null"
+        val ids = request.ids?.joinToString(",") ?: "null"
+        return Response(200, """{"user":"$user","tags":"$tags","ids":"$ids"}""")
+    }
+}
+
 class WebServerTest {
 
     @Test
@@ -284,6 +311,48 @@ class WebServerTest {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use { it.write("""{"other":"x"}""".toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(400, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `嵌套 DTO 对象套对象与数组绑定`() {
+        val server = WebServer(0).register(NestedController()).start()
+        try {
+            val payload = """{"user":{"name":"张三","age":20},"tags":[{"label":"a"},{"label":"b"}],"ids":[1,2,3]}"""
+            val connection = URI("http://localhost:${server.actualPort()}/nested")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(
+                """{"user":"张三/20","tags":"a,b","ids":"1,2,3"}""",
+                connection.inputStream.bufferedReader().readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `嵌套数组元素缺必填字段返回 400`() {
+        val server = WebServer(0).register(NestedController()).start()
+        try {
+            val payload = """{"user":{},"tags":[{"label":"ok"},{"other":"x"}],"ids":[]}"""
+            val connection = URI("http://localhost:${server.actualPort()}/nested")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             assertEquals(400, connection.responseCode)
         } finally {
