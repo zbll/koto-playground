@@ -7,9 +7,11 @@ import com.utils.LogTarget
 import com.utils.LoggerFactory
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PostMapping
+import org.example.web.annotation.RequestBody
 import org.example.web.annotation.RequestField
+import org.example.web.annotation.RequestParam
+import org.example.web.binder.UploadedFile
 import org.example.web.interceptor.RequestLogInterceptor
-import org.example.web.router.RouterHandler
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.test.Test
@@ -91,6 +93,69 @@ private class NestedController {
     }
 }
 
+/** @RequestBody 显式标注来源：从请求体绑定 DTO */
+private data class BodyRequest(
+    @RequestField("message", required = true) val message: String?,
+)
+
+private class BodyController {
+
+    @PostMapping("/body")
+    fun body(@RequestBody request: BodyRequest): Response =
+        Response(200, """{"message":"${request.message}"}""")
+}
+
+/** @RequestParam 显式标注来源：从 query 绑定简单类型 */
+private class QueryController {
+
+    @GetMapping("/query")
+    fun query(@RequestParam("name", required = true) name: String): Response =
+        Response(200, """{"name":"$name"}""")
+
+    @GetMapping("/page")
+    fun page(@RequestParam("page", required = false) page: Int?): Response =
+        Response(200, """{"page":${page ?: 0}}""")
+}
+
+/** multipart 文件上传：文件 part 绑定为 UploadedFile */
+private data class UploadRequest(
+    @RequestField("desc") val desc: String?,
+    @RequestField("file") val file: UploadedFile?,
+)
+
+private class UploadController {
+
+    @PostMapping("/upload")
+    fun upload(request: UploadRequest): Response {
+        val file = request.file
+        return Response(
+            200,
+            """{"desc":"${request.desc}","file":"${file?.filename}/${file?.bytes?.toString(Charsets.UTF_8)}"}""",
+        )
+    }
+}
+
+/** 二进制文件上传：返回字节 hex 校验无损 */
+private class BinaryUploadController {
+
+    @PostMapping("/upload-bin")
+    fun upload(request: UploadRequest): Response {
+        val bytes = request.file?.bytes ?: return Response(400, """{"error":"no file"}""")
+        val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        return Response(200, """{"hex":"$hex","size":${bytes.size}}""")
+    }
+}
+
+/** 小上限配置：便于测试读取硬上限 / 非文件部分 / 单文件 各自的上限 */
+private val smallConfig = ServerConfig(
+    port = 0,
+    maxLogBodyLength = 500,
+    threads = 4,
+    maxRequestBytes = 1024,
+    maxBodyBytes = 512,
+    maxFileSize = 256,
+)
+
 class WebServerTest {
 
     @Test
@@ -167,15 +232,60 @@ class WebServerTest {
     }
 
     @Test
-    fun `POST 请求体超过上限返回 413`() {
-        val server = WebServer(0).register(EchoController()).start()
+    fun `请求体超过读取硬上限返回 413`() {
+        val server = WebServer(0, config = smallConfig).register(EchoController()).start()
         try {
-            val payload = "x".repeat(RouterHandler.MAX_BODY_BYTES + 1)
+            val payload = "x".repeat(smallConfig.maxRequestBytes + 1)
             val connection = URI("http://localhost:${server.actualPort()}/echo")
                 .toURL()
                 .openConnection() as HttpURLConnection
             connection.requestMethod = "POST"
             connection.doOutput = true
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(413, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `文件超过单文件上限返回 413`() {
+        val server = WebServer(0, config = smallConfig).register(UploadController()).start()
+        try {
+            val boundary = "testBoundary"
+            val body = buildString {
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\r\n")
+                append("Content-Type: application/octet-stream\r\n\r\n")
+                append("x".repeat(smallConfig.maxFileSize + 1))
+                append("\r\n--$boundary--\r\n")
+            }
+            val connection = URI("http://localhost:${server.actualPort()}/upload")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(413, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `请求体非文件部分超过上限返回 413`() {
+        val server = WebServer(0, config = smallConfig).register(DtoController()).start()
+        try {
+            val payload = """{"message":"${"x".repeat(smallConfig.maxBodyBytes)}"}"""
+            val connection = URI("http://localhost:${server.actualPort()}/dto")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             assertEquals(413, connection.responseCode)
@@ -359,4 +469,229 @@ class WebServerTest {
             server.stop()
         }
     }
+
+    @Test
+    fun `@RequestBody 参数从请求体绑定 DTO`() {
+        val server = WebServer(0).register(BodyController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/body")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write("""{"message":"你好"}""".toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(
+                """{"message":"你好"}""",
+                connection.inputStream.bufferedReader().readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `@RequestBody 缺必填字段返回 400`() {
+        val server = WebServer(0).register(BodyController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/body")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write("""{"other":"x"}""".toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(400, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `@RequestParam 参数从 query 绑定`() {
+        val server = WebServer(0).register(QueryController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/query?name=zbl")
+                .toURL()
+                .openConnection() as HttpURLConnection
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(
+                """{"name":"zbl"}""",
+                connection.inputStream.bufferedReader().readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `缺少必填 @RequestParam 返回 400`() {
+        val server = WebServer(0).register(QueryController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/query")
+                .toURL()
+                .openConnection() as HttpURLConnection
+
+            assertEquals(400, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `可选 @RequestParam 缺省时为 null`() {
+        val server = WebServer(0).register(QueryController()).start()
+        try {
+            val noParam = URI("http://localhost:${server.actualPort()}/page")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            assertEquals(200, noParam.responseCode)
+            assertEquals("""{"page":0}""", noParam.inputStream.bufferedReader().readText())
+
+            val withParam = URI("http://localhost:${server.actualPort()}/page?page=3")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            assertEquals(200, withParam.responseCode)
+            assertEquals("""{"page":3}""", withParam.inputStream.bufferedReader().readText())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `@RequestParam 类型错误返回 400`() {
+        val server = WebServer(0).register(QueryController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/page?page=abc")
+                .toURL()
+                .openConnection() as HttpURLConnection
+
+            assertEquals(400, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `multipart form-data 字段绑定到 DTO`() {
+        val server = WebServer(0).register(DtoController()).start()
+        try {
+            val boundary = "testBoundary"
+            val body = multipartBody(boundary, "message" to "你好", "count" to "3")
+            val connection = URI("http://localhost:${server.actualPort()}/dto")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(
+                """{"text":"你好","count":3}""",
+                connection.inputStream.bufferedReader().readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `multipart 缺必填字段返回 400`() {
+        val server = WebServer(0).register(RequiredController()).start()
+        try {
+            val boundary = "testBoundary"
+            val body = multipartBody(boundary, "other" to "x")
+            val connection = URI("http://localhost:${server.actualPort()}/required")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(400, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `multipart 上传文本文件绑定文件名与内容`() {
+        val server = WebServer(0).register(UploadController()).start()
+        try {
+            val boundary = "testBoundary"
+            val body = buildString {
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"desc\"\r\n\r\n")
+                append("说明\r\n")
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n")
+                append("Content-Type: text/plain\r\n\r\n")
+                append("hello 文件\r\n")
+                append("--$boundary--\r\n")
+            }
+            val connection = URI("http://localhost:${server.actualPort()}/upload")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(
+                """{"desc":"说明","file":"a.txt/hello 文件"}""",
+                connection.inputStream.bufferedReader().readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `multipart 上传二进制文件字节无损`() {
+        val server = WebServer(0).register(BinaryUploadController()).start()
+        try {
+            val boundary = "testBoundary"
+            val fileBytes = byteArrayOf(0x00, 0x01, 0xFE.toByte(), 0xFF.toByte())
+            val prefix = "--$boundary\r\n" +
+                "Content-Disposition: form-data; name=\"file\"; filename=\"b.bin\"\r\n" +
+                "Content-Type: application/octet-stream\r\n\r\n"
+            val suffix = "\r\n--$boundary--\r\n"
+            val body = prefix.toByteArray(Charsets.ISO_8859_1) + fileBytes + suffix.toByteArray(Charsets.ISO_8859_1)
+
+            val connection = URI("http://localhost:${server.actualPort()}/upload-bin")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { it.write(body) }
+
+            assertEquals(200, connection.responseCode)
+            assertEquals(
+                """{"hex":"0001feff","size":4}""",
+                connection.inputStream.bufferedReader().readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    /** 构造 multipart/form-data 请求体：若干普通字段 */
+    private fun multipartBody(boundary: String, vararg fields: Pair<String, String>): String =
+        buildString {
+            fields.forEach { (name, value) ->
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+                append(value)
+                append("\r\n")
+            }
+            append("--$boundary--\r\n")
+        }
 }

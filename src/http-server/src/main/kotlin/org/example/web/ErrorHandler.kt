@@ -12,6 +12,10 @@ interface ErrorHandler {
     fun badRequest(exchange: HttpExchange?, message: String): Response =
         Response(400, """{"error":"$message"}""")
 
+    /** 请求体或文件超过大小上限 */
+    fun payloadTooLarge(exchange: HttpExchange?, message: String): Response =
+        Response(413, """{"error":"$message"}""")
+
     /** 内部异常 */
     fun internalError(exchange: HttpExchange?): Response = Response(500, """{"error":"internal error"}""")
 }

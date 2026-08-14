@@ -12,6 +12,8 @@ import org.example.web.interceptor.Interceptor
 class RouterHandler(
     private val router: Router,
     private val interceptors: List<Interceptor> = emptyList(),
+    /** 整体请求读取硬上限（字节），超过直接拒绝 */
+    private val maxRequestBytes: Int = MAX_REQUEST_BYTES,
 ) : HttpHandler {
 
     override fun handle(exchange: HttpExchange) {
@@ -22,7 +24,7 @@ class RouterHandler(
             respond(exchange, Response(413, """{"error":"请求体过大"}"""))
             return
         }
-        val cachedExchange = CachedHttpExchange(exchange, requestBody.toByteArray(Charsets.UTF_8))
+        val cachedExchange = CachedHttpExchange(exchange, requestBody)
 
         // 请求前拦截：任一拦截器返回非 null 即短路，不再执行后续拦截器和 controller
         for (interceptor in interceptors) {
@@ -43,12 +45,12 @@ class RouterHandler(
     }
 
     /** 读取请求体并限制大小：Content-Length 超限或累计读取超限返回 null（防 DoS） */
-    private fun readBodyLimited(exchange: HttpExchange): String? {
+    private fun readBodyLimited(exchange: HttpExchange): ByteArray? {
         val contentLength = exchange.requestHeaders.getFirst("Content-Length")?.toLongOrNull()
-        if (contentLength != null && contentLength > MAX_BODY_BYTES) return null
-        val bytes = exchange.requestBody.readNBytes(MAX_BODY_BYTES + 1)
-        if (bytes.size > MAX_BODY_BYTES) return null
-        return bytes.toString(Charsets.UTF_8)
+        if (contentLength != null && contentLength > maxRequestBytes) return null
+        val bytes = exchange.requestBody.readNBytes(maxRequestBytes + 1)
+        if (bytes.size > maxRequestBytes) return null
+        return bytes
     }
 
     /** 请求后拦截：链式传递，每个拦截器的返回值作为下一个的输入；出错即中断并返回 500 */
@@ -75,7 +77,7 @@ class RouterHandler(
     }
 
     companion object {
-        /** 请求体大小上限（字节），超过直接拒绝 */
-        const val MAX_BODY_BYTES = 8 * 1024
+        /** 整体请求读取硬上限默认值（字节）：1G，可经构造参数覆盖 */
+        const val MAX_REQUEST_BYTES = 1024 * 1024 * 1024
     }
 }

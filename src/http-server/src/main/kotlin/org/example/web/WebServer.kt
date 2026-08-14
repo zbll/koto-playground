@@ -3,6 +3,7 @@ package org.example.web
 import com.sun.net.httpserver.HttpServer
 import com.utils.Logger
 import com.utils.LoggerFactory
+import org.example.web.binder.RequestBinder
 import org.example.web.interceptor.Interceptor
 import org.example.web.router.Router
 import org.example.web.router.RouterHandler
@@ -17,6 +18,7 @@ import java.util.concurrent.Executors
  */
 class WebServer(
     val port: Int = ServerConfig.load().port,
+    private val config: ServerConfig = ServerConfig.load(),
     private val logger: Logger = LoggerFactory.getLogger("http-server"),
 ) {
 
@@ -46,10 +48,11 @@ class WebServer(
     /** 绑定端口并启动服务，同时注册 JVM 关闭钩子；用有界线程池避免单线程串行 */
     fun start(): WebServer {
         require(server == null) { "服务器已启动，不能重复启动" }
+        RequestBinder.configure(config.maxBodyBytes, config.maxFileSize)
         val httpServer = HttpServer.create(InetSocketAddress(port), 0)
-        val executor = Executors.newFixedThreadPool(ServerConfig.load().threads)
+        val executor = Executors.newFixedThreadPool(config.threads)
         httpServer.setExecutor(executor)
-        httpServer.createContext("/", RouterHandler(router, interceptors.toList()))
+        httpServer.createContext("/", RouterHandler(router, interceptors.toList(), config.maxRequestBytes))
         httpServer.start()
         this.executor = executor
         server = httpServer

@@ -9,11 +9,15 @@ import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PatchMapping
 import org.example.web.annotation.PostMapping
 import org.example.web.annotation.PutMapping
+import org.example.web.annotation.RequestBody
 import org.example.web.annotation.RequestMapping
+import org.example.web.annotation.RequestParam
 import org.example.web.binder.RequestBinder
 import org.example.web.binder.RequestBindingException
+import org.example.web.binder.RequestBodyTooLargeException
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.lang.reflect.Parameter
 
 /** 一条已注册的路由：HTTP 方法 + 路径 → 目标对象上的方法 */
 data class Route(
@@ -22,21 +26,33 @@ data class Route(
     val target: Any,
     val method: Method,
 ) {
-    /** 调用目标方法；参数为 0 个、1 个 HttpExchange，或 1 个 DTO（从请求体自动绑定） */
+    /**
+     * 调用目标方法：按参数注解解析入参来源。
+     * 参数可为 0 个、1 个 HttpExchange、@RequestBody DTO（从请求体绑定）、
+     * @RequestParam 简单类型（从 query 绑定），或兼容模式下的无注解 DTO（从请求体绑定）。
+     */
     fun invoke(exchange: HttpExchange?): Response {
-        val result = when {
-            method.parameterCount == 0 -> method.invoke(target)
-            method.parameterTypes[0] == HttpExchange::class.java ->
-                method.invoke(target, *arrayOf<Any?>(exchange))
-            else -> {
-                val dto = RequestBinder.bind(
-                    exchange ?: throw IllegalStateException("DTO 参数绑定需要 HttpExchange"),
-                    method.parameterTypes[0],
-                )
-                method.invoke(target, dto)
-            }
+        val result = if (method.parameterCount == 0) {
+            method.invoke(target)
+        } else {
+            val args = method.parameters.map { resolveArgument(exchange, it) }
+            method.invoke(target, *args.toTypedArray())
         }
         return result as Response
+    }
+
+    /** 按注解解析单个参数；无注解参数沿用旧行为从请求体绑定 */
+    private fun resolveArgument(exchange: HttpExchange?, param: Parameter): Any? {
+        if (param.type == HttpExchange::class.java) return exchange
+        val exchangeOrNull = exchange ?: throw IllegalStateException("参数绑定需要 HttpExchange")
+        if (param.getAnnotation(RequestBody::class.java) != null) {
+            return RequestBinder.bind(exchangeOrNull, param.type)
+        }
+        val query = param.getAnnotation(RequestParam::class.java)
+        if (query != null) {
+            return RequestBinder.bindQuery(exchangeOrNull, query.value, query.required, param.type)
+        }
+        return RequestBinder.bind(exchangeOrNull, param.type)
     }
 }
 
@@ -80,6 +96,8 @@ class Router(
             route.invoke(exchange)
         } catch (e: RequestBindingException) {
             errorHandler.badRequest(exchange, e.message ?: "bad request")
+        } catch (e: RequestBodyTooLargeException) {
+            errorHandler.payloadTooLarge(exchange, e.message ?: "request body too large")
         } catch (e: InvocationTargetException) {
             errorHandler.internalError(exchange)
         }
@@ -95,19 +113,54 @@ class Router(
         return null
     }
 
-    /** 路由方法签名约定：返回 Response；参数为 0 个、1 个 HttpExchange，或 1 个 DTO 类 */
+    /**
+     * 路由方法签名约定：返回 Response。
+     * 参数绑定方式：HttpExchange 至多 1 个；@RequestBody DTO 或无注解 DTO（兼容模式）至多 1 个；
+     * @RequestParam 简单类型可多个。
+     */
     private fun validateSignature(method: Method) {
         require(method.returnType == Response::class.java) {
             "路由方法 ${method.name} 必须返回 Response"
         }
-        require(method.parameterCount <= 1) {
-            "路由方法 ${method.name} 最多 1 个参数（HttpExchange 或 DTO）"
-        }
-        if (method.parameterCount == 1 && method.parameterTypes[0] != HttpExchange::class.java) {
-            val type = method.parameterTypes[0]
-            require(!type.isPrimitive && type != String::class.java) {
-                "路由方法 ${method.name} 的参数必须是 HttpExchange 或 DTO 类"
+        var exchangeCount = 0
+        var bodyCount = 0
+        for (param in method.parameters) {
+            val hasBody = param.getAnnotation(RequestBody::class.java) != null
+            val hasQuery = param.getAnnotation(RequestParam::class.java) != null
+            require(!(hasBody && hasQuery)) {
+                "路由方法 ${method.name} 的参数不能同时标注 @RequestBody 和 @RequestParam"
+            }
+            when {
+                param.type == HttpExchange::class.java -> {
+                    require(!hasBody && !hasQuery) {
+                        "路由方法 ${method.name} 的 HttpExchange 参数无需来源注解"
+                    }
+                    exchangeCount++
+                    require(exchangeCount <= 1) { "路由方法 ${method.name} 最多 1 个 HttpExchange 参数" }
+                }
+                hasQuery -> require(isSimpleType(param.type)) {
+                    "路由方法 ${method.name} 的 @RequestParam 参数必须是简单类型（String/Int/Long/Boolean）"
+                }
+                else -> {
+                    // @RequestBody 或无注解 DTO 都从请求体绑定
+                    require(isDtoType(param.type)) {
+                        "路由方法 ${method.name} 的参数必须是 HttpExchange、@RequestBody DTO 或 @RequestParam 简单类型"
+                    }
+                    bodyCount++
+                    require(bodyCount <= 1) { "路由方法 ${method.name} 最多 1 个请求体参数（@RequestBody 或 DTO）" }
+                }
             }
         }
     }
+
+    /** 简单类型：String / Int / Long / Boolean 及包装类，@RequestParam 可绑定 */
+    private fun isSimpleType(type: Class<*>): Boolean =
+        type == String::class.java ||
+            type == Int::class.java || type == java.lang.Integer::class.java ||
+            type == Long::class.java || type == java.lang.Long::class.java ||
+            type == Boolean::class.java || type == java.lang.Boolean::class.java
+
+    /** DTO 类：非原始类型且非 String，从请求体绑定 */
+    private fun isDtoType(type: Class<*>): Boolean =
+        !type.isPrimitive && type != String::class.java
 }

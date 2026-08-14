@@ -7,6 +7,7 @@ import org.example.service.MessageService
 import org.example.web.Response
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PostMapping
+import org.example.web.annotation.RequestBody
 import org.example.web.annotation.RequestMapping
 import java.time.LocalDateTime
 
@@ -36,7 +37,7 @@ class MessageController(private val service: MessageService) {
     fun list(): Response = Response(200, Json.messagesToJson(service.listMessages()))
 
     @PostMapping("/messages")
-    fun create(request: CreateMessageRequest): Response {
+    fun create(@RequestBody request: CreateMessageRequest): Response {
         val text = request.text
         if (text.isNullOrBlank()) {
             return Response(400, """{"error":"缺少 message 字段"}""")
