@@ -7,6 +7,7 @@ import com.utils.LogTarget
 import com.utils.LoggerFactory
 import org.example.web.annotation.GetMapping
 import org.example.web.interceptor.Interceptor
+import org.example.web.interceptor.RequestLogInterceptor
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.test.Test
@@ -56,11 +57,16 @@ class InterceptorTest {
     private fun <T> withServer(
         vararg interceptors: Interceptor,
         controller: Any = CountingController(),
+        withLog: Boolean = false,
         block: (WebServer, RecordingTarget) -> T,
     ): T {
         val target = RecordingTarget()
         LoggerFactory.configure(LogConfig(targets = listOf(target)))
         val server = WebServer(0)
+        if (withLog) {
+            // 日志拦截器须在 configure 之后构造，才能写入收集型 target
+            server.addInterceptor(RequestLogInterceptor(LoggerFactory.getLogger("test")))
+        }
         interceptors.forEach { server.addInterceptor(it) }
         server.register(controller).start()
         try {
@@ -86,7 +92,7 @@ class InterceptorTest {
     }
 
     @Test
-    fun `beforeRequest 返回非 null 短路 后续拦截器和 controller 不执行`() {
+    fun `beforeRequest 返回非 null 短路 后续 before 和 controller 不执行但响应走 after 链`() {
         val controller = CountingController()
         var afterCalled = false
         withServer(
@@ -111,7 +117,7 @@ class InterceptorTest {
             assertEquals(401, status)
             assertEquals("denied", body)
             assertEquals(0, controller.pingCount, "短路后 controller 不应执行")
-            assertFalse(afterCalled, "短路后不应执行 afterRequest")
+            assertTrue(afterCalled, "短路响应也应经过 after 链")
         }
     }
 
@@ -122,6 +128,7 @@ class InterceptorTest {
                 override fun beforeRequest(exchange: HttpExchange): Response? =
                     Response(403, "forbidden", "text/plain; charset=utf-8")
             },
+            withLog = true,
         ) { server, target ->
             get(server, "/ping?x=1")
             val line = target.lines.single { it.contains("GET /ping -> 403") }

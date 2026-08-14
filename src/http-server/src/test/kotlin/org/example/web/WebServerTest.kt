@@ -7,6 +7,7 @@ import com.utils.LogTarget
 import com.utils.LoggerFactory
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PostMapping
+import org.example.web.interceptor.RequestLogInterceptor
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.test.Test
@@ -60,7 +61,10 @@ class WebServerTest {
     fun `日志记录 query 和响应体`() {
         val target = CollectTarget()
         LoggerFactory.configure(LogConfig(targets = listOf(target)))
-        val server = WebServer(0).register(PingController()).start()
+        val server = WebServer(0)
+            .addInterceptor(RequestLogInterceptor(LoggerFactory.getLogger("test")))
+            .register(PingController())
+            .start()
         try {
             val connection = URI("http://localhost:${server.actualPort()}/ping?name=zbl")
                 .toURL()
@@ -81,7 +85,10 @@ class WebServerTest {
     fun `日志记录请求体且 controller 能读到完整入参`() {
         val target = CollectTarget()
         LoggerFactory.configure(LogConfig(targets = listOf(target)))
-        val server = WebServer(0).register(EchoController()).start()
+        val server = WebServer(0)
+            .addInterceptor(RequestLogInterceptor(LoggerFactory.getLogger("test")))
+            .register(EchoController())
+            .start()
         try {
             val payload = """{"message":"你好"}"""
             val connection = URI("http://localhost:${server.actualPort()}/echo")

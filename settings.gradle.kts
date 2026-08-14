@@ -6,3 +6,5 @@ include("src:logger")
 findProject(":src:logger")?.name = "logger"
 include("src:http-server")
 findProject(":src:http-server")?.name = "http-server"
+include("src:database")
+findProject(":src:database")?.name = "database"

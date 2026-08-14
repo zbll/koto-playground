@@ -1,6 +1,7 @@
 package com.utils
 
 import java.time.LocalDateTime
+import java.util.Properties
 import kotlin.reflect.KClass
 
 /** 全局日志配置 */
@@ -27,6 +28,23 @@ object LoggerFactory {
     fun configure(config: LogConfig) {
         this.config = config
         this.targets = config.targets
+    }
+
+    /** 从 classpath 的 logger.properties 读取配置并初始化；缺省回退到内置默认 */
+    fun configureDefault() {
+        val props = Properties().apply {
+            LoggerFactory::class.java.getResourceAsStream("/logger.properties")?.use { load(it) }
+        }
+        configure(
+            LogConfig(
+                minLevel = LogLevel.valueOf(props.getProperty("log.level", "INFO").uppercase()),
+                logName = props.getProperty("log.name", "com.utils"),
+                targets = listOf(
+                    ConsoleTarget(),
+                    FileTarget(props.getProperty("log.file", LogConfig.DEFAULT_LOG_FILE)),
+                ),
+            ),
+        )
     }
 
     fun getLogger(

@@ -12,6 +12,7 @@ repositories {
 
 dependencies {
     implementation(project(":src:http-server"))
+    implementation(project(":src:database"))
     testImplementation(kotlin("test"))
 }
 

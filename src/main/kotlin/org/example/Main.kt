@@ -1,45 +1,43 @@
 package org.example
 
-import com.utils.ConsoleTarget
-import com.utils.FileTarget
-import com.utils.LogConfig
-import com.utils.LogLevel
 import com.utils.LoggerFactory
 import org.example.controller.MessageController
+import org.example.database.DatabaseManager
 import org.example.interceptor.AccessLogInterceptor
 import org.example.repository.MessageRepository
+import org.example.repository.Messages
 import org.example.service.MessageService
 import org.example.web.WebServer
+import org.example.web.interceptor.RequestLogInterceptor
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.transactions.transaction
 
 fun main() {
     val config = AppConfig.load()
-    configureLogger(config)
 
-    // 组装三层：Controller -> Service -> Repository
-    val repository = MessageRepository()
+    // 各模块自初始化：logger 从 logger.properties 读取配置
+    LoggerFactory.configureDefault()
+    val logger = LoggerFactory.getLogger()
+
+    // 数据库模块自读 database.properties 并初始化连接池；失败仅告警不阻塞启动
+    val database = DatabaseManager()
+    try {
+        database.connection().use { logger.info { "数据库连接成功" } }
+        transaction(database.exposedDatabase) { SchemaUtils.create(Messages) }
+    } catch (e: Exception) {
+        logger.error { "数据库连接失败：${e.message}" }
+    }
+    Runtime.getRuntime().addShutdownHook(Thread { database.close() })
+
+    // 组装三层：Controller -> Service -> Repository（Repository 持久化到数据库）
+    val repository = MessageRepository(database)
     val service = MessageService(repository, config.messageMaxLength)
     val controller = MessageController(service)
-    val logger = LoggerFactory.getLogger(config.logName)
 
-    // 注册 controller 后直接绑定端口启动；关闭钩子由 WebServer 内部处理
-    WebServer(
-        port = config.serverPort,
-        logger = logger,
-        maxLogBodyLength = config.logMaxBodyLength,
-    ).addInterceptor(AccessLogInterceptor()).register(controller).start()
-}
-
-/** 按配置文件初始化全局日志：级别、输出目标和文件路径 */
-private fun configureLogger(config: AppConfig) {
-    val minLevel = LogLevel.valueOf(config.logLevelName.uppercase())
-    LoggerFactory.configure(
-        LogConfig(
-            minLevel = minLevel,
-            logName = config.logName,
-            targets = listOf(
-                ConsoleTarget(),
-                FileTarget(config.logFile),
-            ),
-        ),
-    )
+    // http-server 自读 http-server.properties（端口），注册拦截器后启动
+    WebServer()
+        .addInterceptor(RequestLogInterceptor())
+        .addInterceptor(AccessLogInterceptor())
+        .register(controller)
+        .start()
 }

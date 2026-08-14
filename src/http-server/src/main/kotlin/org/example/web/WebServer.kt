@@ -14,9 +14,8 @@ import java.net.InetSocketAddress
  *   WebServer(8080).register(controller).start()
  */
 class WebServer(
-    val port: Int,
+    val port: Int = ServerConfig.load().port,
     private val logger: Logger = LoggerFactory.getLogger("http-server"),
-    private val maxLogBodyLength: Int = RouterHandler.DEFAULT_MAX_LOG_BODY_LENGTH,
 ) {
 
     private val router = Router()
@@ -39,7 +38,7 @@ class WebServer(
     fun start(): WebServer {
         require(server == null) { "服务器已启动，不能重复启动" }
         val httpServer = HttpServer.create(InetSocketAddress(port), 0)
-        httpServer.createContext("/", RouterHandler(router, logger, interceptors.toList(), maxLogBodyLength))
+        httpServer.createContext("/", RouterHandler(router, interceptors.toList()))
         httpServer.start()
         server = httpServer
         logger.info { "服务已启动，地址 http://localhost:${actualPort()}" }
