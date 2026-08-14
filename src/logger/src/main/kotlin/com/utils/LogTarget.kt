@@ -4,6 +4,7 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.FileWriter
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -33,6 +34,7 @@ class ConsoleTarget : LogTarget {
 class FileTarget(private val basePath: String) : LogTarget {
 
     private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+    private val timestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
 
     private var currentDate: LocalDate? = null
     private var writer: BufferedWriter? = null
@@ -58,7 +60,14 @@ class FileTarget(private val basePath: String) : LogTarget {
         writer?.close()
         val file = File(datePath(date))
         file.parentFile?.mkdirs() // 自动创建父目录
-        writer = BufferedWriter(FileWriter(file, true)) // append = true，追加模式
+        val w = BufferedWriter(FileWriter(file, true)) // append = true，追加模式
+        writer = w
+        // 文件已有内容（同一天重启或跨天续写）时，先写分割线标记新的日志会话
+        if (file.length() > 0) {
+            w.write("==================== 日志会话重新启动 ${LocalDateTime.now().format(timestampFormat)} ====================")
+            w.newLine()
+            w.flush()
+        }
         currentDate = date
     }
 

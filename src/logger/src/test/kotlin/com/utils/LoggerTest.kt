@@ -81,6 +81,32 @@ class LoggerTest {
     }
 
     @Test
+    fun `已有内容的日志文件重新打开时写入分割线`(@TempDir tempDir: Path) {
+        val path = File(tempDir.toString(), "restart.log").path
+        val expected = File(tempDir.toString(), "restart-${LocalDate.now()}.log")
+
+        // 第一次会话：写一条日志后关闭
+        FileTarget(path).apply {
+            write(LogRecord(LocalDateTime.now(), LogLevel.INFO, "t", "first"), "[INFO] t: first")
+            close()
+        }
+
+        // 第二次会话（模拟重启）：再次打开写日志，应先出现分割线
+        FileTarget(path).apply {
+            write(LogRecord(LocalDateTime.now(), LogLevel.INFO, "t", "second"), "[INFO] t: second")
+            close()
+        }
+
+        val lines = expected.readText().split("\n").filter { it.isNotEmpty() }
+        assertEquals(listOf(
+            "[INFO] t: first",
+            lines[1],
+            "[INFO] t: second",
+        ), lines)
+        assertTrue(lines[1].contains("日志会话重新启动"), "实际内容: $lines")
+    }
+
+    @Test
     fun `closeAll 写入一条明确的关闭日志`() {
         val target = CollectTarget()
         LoggerFactory.configure(LogConfig(targets = listOf(target)))
