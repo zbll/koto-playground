@@ -86,4 +86,12 @@ class AppContextTest {
         val ctx = AppContext().scan("org.example.container")
         assertFailsWith<IllegalArgumentException> { ctx.get(CircularA::class.java) }
     }
+
+    @Test
+    fun `controllers 返回所有 Controller 实例且为单例`() {
+        val ctx = AppContext().scan("org.example.container")
+        val controllers = ctx.controllers()
+        assertEquals(1, controllers.size)
+        assertSame(ctx.get(FakeController::class.java), controllers.single())
+    }
 }

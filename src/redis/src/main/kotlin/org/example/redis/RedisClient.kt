@@ -146,6 +146,27 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
     fun delete(key: String): Long = pool.resource.use { it.del(key) }
 
     /**
+     * 设置指定 key 的字符串值并同时设置过期时间（SETEX 命令）。
+     *
+     * @param key Redis 键名，不能为 null
+     * @param seconds 过期秒数；到期后该 key 被自动删除
+     * @param value 要写入的字符串值，不能为 null
+     * @return Redis 服务端返回的结果字符串，成功时通常为 "OK"
+     * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
+     */
+    fun setex(key: String, seconds: Long, value: String): String =
+        pool.resource.use { it.setex(key, seconds, value) }
+
+    /**
+     * 判断指定 key 是否存在（EXISTS 命令）。
+     *
+     * @param key Redis 键名，不能为 null
+     * @return key 存在时返回 true，否则 false
+     * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
+     */
+    fun exists(key: String): Boolean = pool.resource.use { it.exists(key) }
+
+    /**
      * 检测与 Redis 服务的连通性（PING 命令）。
      *
      * @return 服务端正常响应时返回 "PONG"

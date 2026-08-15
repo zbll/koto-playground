@@ -127,6 +127,19 @@ class AppContext {
         return instance
     }
 
+    /**
+     * 返回所有被 [Controller] 标注的 bean 实例，逐个自动装配并缓存为单例。
+     *
+     * 用于启动时批量注册路由：使用方拿到实例列表后交给 WebServer 批量注册，
+     * 新增 controller 无需在启动代码里逐个 get + register。按类名排序，注册顺序稳定。
+     *
+     * @return 所有 controller 实例列表
+     */
+    fun controllers(): List<Any> =
+        beans.filter { it.getAnnotation(Controller::class.java) != null }
+            .sortedBy { it.name }
+            .map { get(it) }
+
     /** 判断类是否带有任一管理注解（@Component/@Repository/@Service/@Controller） */
     private fun isManaged(clazz: Class<*>): Boolean =
         MANAGED_ANNOTATIONS.any { clazz.getAnnotation(it) != null }

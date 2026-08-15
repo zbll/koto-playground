@@ -33,7 +33,8 @@ import java.util.concurrent.Executors
  *
  * 注意：
  * - [start] 只能调用一次，重复调用会抛出 [IllegalArgumentException]；
- * - 启动时会注册 JVM 关闭钩子，进程退出（Ctrl+C / kill）时自动停止服务并释放日志资源；
+ * - [start] 默认会注册 JVM 关闭钩子，进程退出（Ctrl+C / kill）时自动停止服务并释放日志资源；
+ *   需要自行编排关闭顺序时可传 `registerShutdownHook = false`；
  * - 实例本身非线程安全，注册与启动应在单线程内完成。
  *
  * @param port 监听端口，缺省从配置读取；传 0 表示由系统分配
@@ -63,6 +64,19 @@ class WebServer(
      */
     fun register(controller: Any): WebServer {
         router.register(controller)
+        return this
+    }
+
+    /**
+     * 批量注册多个 controller 并返回自身，支持链式调用。
+     *
+     * 等价于对集合中的每个 controller 依次调用 [register]；与已注册路由冲突时抛异常。
+     *
+     * @param controllers 待注册的 controller 实例集合
+     * @return 返回自身，支持链式调用
+     */
+    fun registerAll(controllers: Iterable<Any>): WebServer {
+        controllers.forEach { register(it) }
         return this
     }
 
@@ -97,10 +111,13 @@ class WebServer(
      * 启动流程：应用 [RequestBinder.configure] 的请求体/文件大小上限配置 → 创建 [HttpServer] →
      * 设置线程池 → 注册根上下文路由处理器 → 启动监听 → 注册关闭钩子。
      *
+     * @param registerShutdownHook 是否在本方法内注册 JVM 关闭钩子（停止服务 + 关闭日志）。
+     *   默认 true；调用方需要统一编排多个资源（数据库/缓存/日志）的关闭顺序时传 false，
+     *   自行注册一个钩子按序关闭，避免多个无序并发的关闭钩子。
      * @return 返回自身，支持链式调用
      * @throws IllegalArgumentException 服务已启动时重复调用
      */
-    fun start(): WebServer {
+    fun start(registerShutdownHook: Boolean = true): WebServer {
         require(server == null) { "服务器已启动，不能重复启动" }
         RequestBinder.configure(config.maxBodyBytes, config.maxFileSize)
         val httpServer = HttpServer.create(InetSocketAddress(port), 0)
@@ -112,11 +129,14 @@ class WebServer(
         server = httpServer
         logger.info { "服务已启动，地址 http://localhost:${actualPort()}" }
 
-        // 进程结束（Ctrl+C / kill）时停止服务并释放日志资源
-        Runtime.getRuntime().addShutdownHook(Thread {
-            stop()
-            LoggerFactory.closeAll()
-        })
+        // 进程结束（Ctrl+C / kill）时停止服务并释放日志资源；
+        // 调用方若要统一编排多个资源的关闭顺序，可传 false 自行注册关闭钩子
+        if (registerShutdownHook) {
+            Runtime.getRuntime().addShutdownHook(Thread {
+                stop()
+                LoggerFactory.closeAll()
+            })
+        }
         return this
     }
 
