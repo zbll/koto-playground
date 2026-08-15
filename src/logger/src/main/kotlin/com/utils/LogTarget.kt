@@ -107,7 +107,8 @@ class ConsoleTarget : LogTarget {
  * - 使用追加模式（`append = true`），同一天多次运行进程都写入同一个日期文件；
  * - 写日志后立即 [flush] 落盘，保证内容立即可见，但会牺牲一定吞吐；
  * - 文件句柄在跨天切换或显式调用 [close] 时才关闭；应用退出前请通过 [LoggerFactory.closeAll] 释放，避免缓冲内容丢失；
- * - 本类持有可变状态（当前日期与句柄），若要在多线程并发写日志，需由外部保证互斥，当前实现并非线程安全。
+ * - 本类持有可变状态（当前日期与句柄），但 [write] 与 [close] 均以 `@Synchronized` 保护，
+ *   多线程并发写日志时写内容、换行、flush 为原子操作，跨天滚动/首次打开也不会出现句柄竞态。
  *
  * @property basePath 日志文件基础路径（如 `logs/logger.log`）。实际写入时会在扩展名前插入日期，形成按天文件名。
  */
@@ -135,6 +136,7 @@ class FileTarget(private val basePath: String) : LogTarget {
      * @return 无返回值
      * @throws 若目标文件不可写或磁盘 I/O 失败，会抛出 [java.io.IOException] 及其子类。
      */
+    @Synchronized
     override fun write(record: LogRecord, formatted: String) {
         val today = LocalDate.now()
         if (currentDate != today) {
@@ -153,6 +155,7 @@ class FileTarget(private val basePath: String) : LogTarget {
      * @return 无返回值
      * @throws 关闭底层写入器时若发生 I/O 异常会向上传播。
      */
+    @Synchronized
     override fun close() {
         writer?.close()
         writer = null

@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Path
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -116,5 +117,32 @@ class LoggerTest {
         } finally {
             LoggerFactory.configure(LogConfig()) // 恢复默认配置，避免影响其他测试
         }
+    }
+
+    @Test
+    fun `多线程并发写入时日志行保持完整`(@TempDir tempDir: Path) {
+        val target = FileTarget(File(tempDir.toString(), "concurrent.log").path)
+        val threads = 8
+        val perThread = 100
+        val startLatch = CountDownLatch(1)
+        val workers = (0 until threads).map { t ->
+            Thread {
+                startLatch.await()
+                repeat(perThread) { i ->
+                    val msg = "thread-$t-line-$i"
+                    target.write(LogRecord(LocalDateTime.now(), LogLevel.INFO, "t", msg), "[INFO] t: $msg")
+                }
+            }
+        }
+        workers.forEach { it.start() }
+        startLatch.countDown()
+        workers.forEach { it.join() }
+        target.close()
+
+        val file = File(tempDir.toString(), "concurrent-${LocalDate.now()}.log")
+        val expected = (0 until threads).flatMap { t ->
+            (0 until perThread).map { i -> "[INFO] t: thread-$t-line-$i" }
+        }.toSet()
+        assertEquals(expected, file.readLines().toSet())
     }
 }

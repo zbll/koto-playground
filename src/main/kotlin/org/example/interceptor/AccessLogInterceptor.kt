@@ -17,9 +17,12 @@ class AccessLogInterceptor : Interceptor {
     }
 
     override fun afterRequest(exchange: HttpExchange, response: Response): Response {
-        val start = exchange.getAttribute("startNanos") as Long
-        val costMs = (System.nanoTime() - start) / 1_000_000
-        LoggerFactory.getLogger(AccessLogInterceptor::class).info { "${exchange.requestURI}请求处理耗时 ${costMs}ms" }
+        // 前序拦截器短路时 beforeRequest 未执行，attribute 可能缺失；此处用安全转换，缺失则跳过耗时统计
+        val start = exchange.getAttribute("startNanos") as? Long
+        if (start != null) {
+            val costMs = (System.nanoTime() - start) / 1_000_000
+            LoggerFactory.getLogger(AccessLogInterceptor::class).info { "${exchange.requestURI}请求处理耗时 ${costMs}ms" }
+        }
         return response
     }
 }
