@@ -22,7 +22,7 @@ import org.example.web.Response
  * class AuthInterceptor : Interceptor {
  *     override fun beforeRequest(exchange: HttpExchange): Response? {
  *         val token = exchange.requestHeaders.getFirst("Authorization")
- *         return if (token == null) Response(401, """{"error":"unauthorized"}""") else null
+ *         return if (token == null) ApiResult.error(401, "unauthorized").toResponse() else null
  *     }
  * }
  * ```

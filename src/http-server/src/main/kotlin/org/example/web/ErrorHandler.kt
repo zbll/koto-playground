@@ -23,7 +23,7 @@ interface ErrorHandler {
      * @param exchange 原始（或缓存包装后的）HTTP 交换对象；测试场景可能为 null
      * @return 默认返回 404 + `{"error":"not found"}`
      */
-    fun notFound(exchange: HttpExchange?): Response = Response(404, """{"error":"not found"}""")
+    fun notFound(exchange: HttpExchange?): Response = ApiResult.error(404, "not found").toResponse()
 
     /**
      * 请求绑定失败（非法 JSON、字段类型错误、缺少必填参数等）时的响应。
@@ -33,7 +33,7 @@ interface ErrorHandler {
      * @return 默认返回 400 + `{"error":"<message>"}`
      */
     fun badRequest(exchange: HttpExchange?, message: String): Response =
-        Response(400, """{"error":"$message"}""")
+        ApiResult.error(400, message).toResponse()
 
     /**
      * 请求体或文件超过大小上限时的响应。
@@ -43,7 +43,7 @@ interface ErrorHandler {
      * @return 默认返回 413 + `{"error":"<message>"}`
      */
     fun payloadTooLarge(exchange: HttpExchange?, message: String): Response =
-        Response(413, """{"error":"$message"}""")
+        ApiResult.error(413, message).toResponse()
 
     /**
      * 内部异常时的响应。
@@ -53,7 +53,7 @@ interface ErrorHandler {
      * @param exchange 原始（或缓存包装后的）HTTP 交换对象；测试场景可能为 null
      * @return 默认返回 500 + `{"error":"internal error"}`
      */
-    fun internalError(exchange: HttpExchange?): Response = Response(500, """{"error":"internal error"}""")
+    fun internalError(exchange: HttpExchange?): Response = ApiResult.error(500, "internal error").toResponse()
 }
 
 /**

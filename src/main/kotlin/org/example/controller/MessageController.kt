@@ -1,9 +1,9 @@
 package org.example.controller
 
-import org.example.Json
 import org.example.container.annotation.Controller
 import org.example.model.CreateMessageRequest
 import org.example.service.MessageService
+import org.example.web.ApiResult
 import org.example.web.Response
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PostMapping
@@ -21,33 +21,31 @@ class MessageController(private val service: MessageService) {
 
     @GetMapping("/")
     fun welcome(): Response =
-        Response(
-            200,
-            "欢迎使用留言板服务。可用端点：GET /health、GET /messages、POST /messages(JSON {\"message\":\"...\"})",
-            "text/plain; charset=utf-8",
-        )
+        ApiResult.ok("欢迎使用留言板服务。可用端点：GET /health、GET /messages、POST /messages(JSON {\"message\":\"...\"})").toResponse()
 
     @GetMapping("/health")
     fun health(): Response {
-        val time = LocalDateTime.now().toString()
-        return Response(200, """{"status":"ok","time":"$time","messages":${service.count()}}""")
+        val data = mapOf(
+            "time" to LocalDateTime.now().toString(),
+            "messages" to service.count(),
+        )
+        return ApiResult.ok(data).toResponse()
     }
 
     @GetMapping("/messages")
-    fun list(): Response = Response(200, Json.messagesToJson(service.listMessages()))
+    fun list(): Response = ApiResult.ok(service.listMessages()).toResponse()
 
     @PostMapping("/messages")
     fun create(@RequestBody request: CreateMessageRequest): Response {
         val text = request.text
         if (text.isNullOrBlank()) {
-            return Response(400, """{"error":"缺少 message 字段"}""")
+            return ApiResult.error(400, "缺少 message 字段").toResponse()
         }
         return try {
             val message = service.addMessage(text)
-            Response(201, Json.messageToJson(message))
+            ApiResult.ok(message).toResponse(201)
         } catch (e: IllegalArgumentException) {
-            Response(400, """{"error":"${e.message}"}""")
+            ApiResult.error(400, e.message ?: "创建失败").toResponse()
         }
     }
-
 }
