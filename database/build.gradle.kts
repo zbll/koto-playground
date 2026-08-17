@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":logger"))
     implementation("com.zaxxer:HikariCP:7.1.0")
     // 使用方要用 Exposed DSL 写业务表，因此 api 暴露
     api("org.jetbrains.exposed:exposed-core:0.56.0")

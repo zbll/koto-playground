@@ -1,7 +1,9 @@
 package org.example.redis
 
+import org.example.logger.LoggerFactory
 import redis.clients.jedis.JedisPool
 import redis.clients.jedis.JedisPoolConfig
+import redis.clients.jedis.exceptions.JedisException
 import java.util.Properties
 
 /**
@@ -70,11 +72,13 @@ data class RedisConfig(
 }
 
 /**
- * JedisPool 连接池封装：提供基础 string 操作（set / get / delete / ping）。
+ * JedisPool 连接池封装：提供基础 string 操作（set / get / delete / setex / exists / ping）。
  *
  * 职责：内部持有 [JedisPool] 连接池。每次命令执行时从池中借用一个 Jedis 连接，
  * 命令结束后立即归还；调用方无需关心连接的借还与关闭细节。
  * 只做连接与命令封装，不绑定业务；后续的缓存逻辑等由使用方在此基础上组合。
+ *
+ * 日志：通过 LoggerFactory 的 "redis" logger 记录连接池初始化、关闭及命令失败（正常路径不记录）。
  *
  * 使用场景：
  * - 以独立 Redis 服务作为 Key-Value 存储，仅需 string 读写与删除的场景；
@@ -106,16 +110,23 @@ data class RedisConfig(
  */
 class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCloseable {
 
-    private val pool = JedisPool(
-        JedisPoolConfig(),
-        config.host,
-        config.port,
-        DEFAULT_TIMEOUT_MS,
-        DEFAULT_TIMEOUT_MS,
-        null, // password（本地无密码）
-        config.database,
-        null, // clientName
-    )
+    private val logger = LoggerFactory.getLogger("redis")
+
+    private val pool = try {
+        JedisPool(
+            JedisPoolConfig(),
+            config.host,
+            config.port,
+            DEFAULT_TIMEOUT_MS,
+            DEFAULT_TIMEOUT_MS,
+            null, // password（本地无密码）
+            config.database,
+            null, // clientName
+        ).also { logger.info { "Redis 连接池已初始化：${config.host}:${config.port}（database=${config.database}）" } }
+    } catch (e: Exception) {
+        logger.error { "Redis 连接池初始化失败：${e.message}" }
+        throw e
+    }
 
     /**
      * 设置指定 key 的字符串值（SET 命令）。
@@ -125,7 +136,7 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * @return Redis 服务端返回的结果字符串，成功时通常为 "OK"
      * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
      */
-    fun set(key: String, value: String): String = pool.resource.use { it.set(key, value) }
+    fun set(key: String, value: String): String = command("SET $key") { pool.resource.use { it.set(key, value) } }
 
     /**
      * 读取指定 key 的字符串值（GET 命令）。
@@ -134,7 +145,7 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * @return key 存在时返回对应的字符串值；key 不存在时返回 null
      * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
      */
-    fun get(key: String): String? = pool.resource.use { it.get(key) }
+    fun get(key: String): String? = command("GET $key") { pool.resource.use { it.get(key) } }
 
     /**
      * 删除指定 key（DEL 命令）。
@@ -143,7 +154,7 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * @return 实际被删除的 key 数量；key 不存在时返回 0
      * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
      */
-    fun delete(key: String): Long = pool.resource.use { it.del(key) }
+    fun delete(key: String): Long = command("DEL $key") { pool.resource.use { it.del(key) } }
 
     /**
      * 设置指定 key 的字符串值并同时设置过期时间（SETEX 命令）。
@@ -155,7 +166,7 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
      */
     fun setex(key: String, seconds: Long, value: String): String =
-        pool.resource.use { it.setex(key, seconds, value) }
+        command("SETEX $key") { pool.resource.use { it.setex(key, seconds, value) } }
 
     /**
      * 判断指定 key 是否存在（EXISTS 命令）。
@@ -164,7 +175,7 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * @return key 存在时返回 true，否则 false
      * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
      */
-    fun exists(key: String): Boolean = pool.resource.use { it.exists(key) }
+    fun exists(key: String): Boolean = command("EXISTS $key") { pool.resource.use { it.exists(key) } }
 
     /**
      * 检测与 Redis 服务的连通性（PING 命令）。
@@ -172,7 +183,7 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * @return 服务端正常响应时返回 "PONG"
      * @throws redis.clients.jedis.exceptions.JedisException 连接池借还或命令执行失败时抛出
      */
-    fun ping(): String = pool.resource.use { it.ping() }
+    fun ping(): String = command("PING") { pool.resource.use { it.ping() } }
 
     /**
      * 关闭连接池并释放全部底层连接。
@@ -181,8 +192,18 @@ class RedisClient(private val config: RedisConfig = RedisConfig.load()) : AutoCl
      * 建议通过 [use] 或 try-finally 保证资源在异常路径下也能释放。
      */
     override fun close() {
+        logger.info { "Redis 连接池已关闭" }
         pool.close()
     }
+
+    /** 执行 Redis 命令；命令失败记录日志后重新抛出（正常路径不记录） */
+    private inline fun <T> command(operation: String, block: () -> T): T =
+        try {
+            block()
+        } catch (e: JedisException) {
+            logger.error { "Redis $operation 失败：${e.message}" }
+            throw e
+        }
 
     companion object {
         /** 连接与读写超时时间（毫秒） */

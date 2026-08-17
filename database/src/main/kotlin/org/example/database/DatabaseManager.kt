@@ -2,7 +2,9 @@ package org.example.database
 
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import org.example.logger.LoggerFactory
 import java.sql.Connection
+import java.sql.SQLException
 import java.util.Properties
 
 /**
@@ -111,16 +113,23 @@ data class DatabaseConfig(
  */
 class DatabaseManager(private val config: DatabaseConfig = DatabaseConfig.load()) : AutoCloseable {
 
-    /** HikariCP 数据源，构造时即建立连接池 */
-    private val dataSource = HikariDataSource(
-        HikariConfig().apply {
-            // 将 DatabaseConfig 的连接信息映射为 HikariCP 配置
-            jdbcUrl = config.url
-            username = config.user
-            password = config.password
-            maximumPoolSize = config.maxPoolSize
-        },
-    )
+    private val logger = LoggerFactory.getLogger("database")
+
+    /** HikariCP 数据源，构造时即建立连接池；初始化失败记录日志并向上抛出 */
+    private val dataSource = try {
+        HikariDataSource(
+            HikariConfig().apply {
+                // 将 DatabaseConfig 的连接信息映射为 HikariCP 配置
+                jdbcUrl = config.url
+                username = config.user
+                password = config.password
+                maximumPoolSize = config.maxPoolSize
+            },
+        ).also { logger.info { "数据库连接池已初始化：${config.url}" } }
+    } catch (e: Exception) {
+        logger.error { "数据库连接池初始化失败：${e.message}" }
+        throw e
+    }
 
     /**
      * Exposed 数据库入口，供 Exposed 类型安全 DSL 使用。
@@ -140,7 +149,12 @@ class DatabaseManager(private val config: DatabaseConfig = DatabaseConfig.load()
      * @return 一个可用的 JDBC 连接
      * @throws java.sql.SQLException 连接池暂无可分配连接或创建连接失败时抛出
      */
-    fun connection(): Connection = dataSource.connection
+    fun connection(): Connection = try {
+        dataSource.connection
+    } catch (e: SQLException) {
+        logger.error { "获取数据库连接失败：${e.message}" }
+        throw e
+    }
 
     /**
      * 关闭底层 HikariCP 连接池，释放所有数据库连接资源。
@@ -149,6 +163,7 @@ class DatabaseManager(private val config: DatabaseConfig = DatabaseConfig.load()
      * 建议通过 `use` 块调用，确保异常路径下也能正确释放资源。
      */
     override fun close() {
+        logger.info { "数据库连接池已关闭" }
         dataSource.close()
     }
 }
