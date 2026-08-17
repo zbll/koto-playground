@@ -6,6 +6,7 @@ import java.io.FileWriter
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 
 /**
  * 日志输出目标抽象：定义日志写到哪里（控制台、文件、网络等）的统一契约。
@@ -111,8 +112,12 @@ class ConsoleTarget : LogTarget {
  *   多线程并发写日志时写内容、换行、flush 为原子操作，跨天滚动/首次打开也不会出现句柄竞态。
  *
  * @property basePath 日志文件基础路径（如 `logs/logger.log`）。实际写入时会在扩展名前插入日期，形成按天文件名。
+ * @property retentionDays 按天日志文件保留天数，跨天滚动时清理更早的文件；默认 [DEFAULT_RETENTION_DAYS]。
  */
-class FileTarget(private val basePath: String) : LogTarget {
+class FileTarget(
+    private val basePath: String,
+    private val retentionDays: Int = DEFAULT_RETENTION_DAYS,
+) : LogTarget {
 
     /** 日期格式化器：`yyyy-MM-dd`（当前预留，按天文件名实际由 [datePath] 字符串拼接生成） */
     private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -178,6 +183,7 @@ class FileTarget(private val basePath: String) : LogTarget {
             w.flush()
         }
         currentDate = date
+        cleanupExpiredLogs(date) // 跨天滚动时清理过期日志
     }
 
     /**
@@ -191,5 +197,30 @@ class FileTarget(private val basePath: String) : LogTarget {
         } else {
             "$basePath-$date"
         }
+    }
+
+    /** 清理早于保留天数的按天日志文件；匹配 baseName-YYYY-MM-DD.ext 命名 */
+    private fun cleanupExpiredLogs(today: LocalDate) {
+        val baseFile = File(basePath)
+        val dir = baseFile.parentFile ?: return
+        val baseName = baseFile.name.substringBeforeLast('.')
+        val ext = baseFile.name.substringAfterLast('.', "")
+        dir.listFiles()?.forEach { file ->
+            val name = file.name
+            if (!name.startsWith("$baseName-") || !name.endsWith(".$ext")) return@forEach
+            val fileDate = try {
+                LocalDate.parse(name.removePrefix("$baseName-").removeSuffix(".$ext"))
+            } catch (e: DateTimeParseException) {
+                return@forEach // 不是按天日期命名的文件，跳过
+            }
+            if (fileDate.isBefore(today.minusDays(retentionDays.toLong()))) {
+                file.delete()
+            }
+        }
+    }
+
+    companion object {
+        /** 按天日志文件默认保留天数 */
+        const val DEFAULT_RETENTION_DAYS = 7
     }
 }
