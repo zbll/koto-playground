@@ -21,6 +21,8 @@ learn-kotlin
 │   ├── repository/               # MessageRepository、UserRepository
 │   ├── model/                    # Message、User 及请求 DTO
 │   ├── security/                 # PasswordHasher（PBKDF2）、JwtCodec（HMAC-SHA256 JWT）
+│   ├── monitor/                  # 运行时状态采集：RuntimeMonitor 及内存/线程/GC 实现
+│   ├── lifecycle/                # 生命周期管理：Lifecycle 接口 + 日志/数据库/Redis/HTTP 实现
 │   └── interceptor/              # AccessLogInterceptor（耗时）、AuthInterceptor（鉴权）
 ├── http-server/                  # 自研 HTTP 框架（基于 JDK HttpServer）
 │   ├── web/WebServer.kt          # 服务器封装：端口、线程池、注册链
@@ -89,6 +91,7 @@ learn-kotlin
 | POST | `/api/auth/refresh` | 无 | 用 refresh token 换取新 token 对 |
 | POST | `/api/auth/logout` | Bearer | 注销，吊销 refresh 并拉黑 access |
 | GET | `/api/me` | Bearer | 当前用户信息 |
+| GET | `/api/monitor` | 无 | 运行时状态（内存/线程/GC） |
 
 创建留言（JSON）：
 
@@ -117,5 +120,6 @@ curl -X POST http://localhost:8080/api/auth/login \
 - **入参自动绑定**：请求体按 `Content-Type` 解析（JSON/form/multipart），绑定到 DTO，支持 `required` 必填校验与嵌套结构（对象套对象、数组套对象、对象套数组）。
 - **统一返回结构**：所有接口返回 `{code, message, data}`，错误响应也由 `ApiResult` 统一生成。
 - **可扩展**：拦截器链（before/after）、错误处理器（`ErrorHandler`）均开放自定义。
+- **生命周期管理**：`Lifecycle` 接口统一管理应用启动与关闭（日志/数据库/Redis/HTTP 按序启动、逆序停止）。
 - **配置自治**：各模块自带配置文件、自读自初始化，`main` 只做业务组装。
 - **模块化**：框架层（http-server / logger / container）与基础设施层（database / redis）相互独立，可单独复用。
