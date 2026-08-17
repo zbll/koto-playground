@@ -35,6 +35,13 @@ private class CountingController {
     }
 }
 
+/** 返回含 token JSON 的 controller，用于验证请求日志脱敏 */
+private class TokenController {
+
+    @GetMapping("/token")
+    fun token(): Response = Response(200, """{"accessToken":"secret123","refreshToken":"secret456"}""")
+}
+
 class InterceptorTest {
 
     /** 发起 GET 请求，返回 (状态码, 响应体) */
@@ -206,6 +213,19 @@ class InterceptorTest {
             val (okStatus, okBody) = get(server, "/ping", mapOf("Authorization" to "Bearer demo"))
             assertEquals(200, okStatus)
             assertEquals("pong", okBody)
+        }
+    }
+
+    @Test
+    fun `请求日志中 accessToken 与 refreshToken 被脱敏`() {
+        withServer(controller = TokenController(), withLog = true) { server, target ->
+            get(server, "/token")
+
+            val line = target.lines.single { it.contains("GET /token -> 200") }
+            assertTrue(line.contains(""""accessToken":"***""""), "实际日志: $line")
+            assertTrue(line.contains(""""refreshToken":"***""""), "实际日志: $line")
+            assertTrue(!line.contains("secret123"), "accessToken 不应泄露: $line")
+            assertTrue(!line.contains("secret456"), "refreshToken 不应泄露: $line")
         }
     }
 }

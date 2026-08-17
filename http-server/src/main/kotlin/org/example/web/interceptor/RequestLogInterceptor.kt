@@ -53,7 +53,8 @@ class RequestLogInterceptor(
      * @return 原样返回传入的 [response]，不做修改
      */
     override fun afterRequest(exchange: HttpExchange, response: Response): Response {
-        val log = exchange.getAttribute("requestLog") as RequestLog
+        // 前序拦截器短路时 beforeRequest 未执行，attribute 缺失；缺失则跳过日志，避免 NPE
+        val log = exchange.getAttribute("requestLog") as? RequestLog ?: return response
         logger.info {
             "${log.method} ${log.path} -> ${response.status}" +
                 " | query=${log.query}" +
@@ -74,7 +75,8 @@ class RequestLogInterceptor(
     /** 转义换行并截断，保证日志始终是一行且长度可控；null 显示为 - */
     private fun summarize(value: String?): String {
         if (value == null) return "-"
-        val escaped = value
+        val masked = maskSensitive(value)
+        val escaped = masked
             .replace("\\", "\\\\")
             .replace("\n", "\\n")
             .replace("\r", "\\r")
@@ -83,5 +85,19 @@ class RequestLogInterceptor(
         } else {
             escaped
         }
+    }
+
+    /** 把敏感字段（accessToken/refreshToken）的值替换为 ***，防止 token 泄露到日志 */
+    private fun maskSensitive(value: String): String {
+        var result = value
+        for (field in SENSITIVE_FIELDS) {
+            result = result.replace(Regex("\"$field\":\"[^\"]*\""), "\"$field\":\"***\"")
+        }
+        return result
+    }
+
+    companion object {
+        /** 日志中需要脱敏的敏感字段 */
+        private val SENSITIVE_FIELDS = listOf("accessToken", "refreshToken")
     }
 }
