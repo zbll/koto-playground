@@ -19,6 +19,12 @@ tasks.test {
 
 application {
     mainClass.set("org.example.MainKt")
+    // 运行时 JVM 日志：GC 输出到独立文件，OOM 时自动堆转储
+    applicationDefaultJvmArgs = listOf(
+        "-Xlog:gc*:file=logs/gc-%t.log:time,uptime,level,tags",
+        "-XX:+HeapDumpOnOutOfMemoryError",
+        "-XX:HeapDumpPath=logs/",
+    )
 }
 
 kotlin {
