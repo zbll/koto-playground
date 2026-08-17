@@ -1,5 +1,6 @@
 package org.example
 
+import org.example.logger.FileTarget
 import org.example.logger.LoggerFactory
 import org.example.container.AppContext
 import org.example.database.DatabaseManager
@@ -22,6 +23,14 @@ fun main() {
     // 各模块自初始化：logger 从 logger.properties 读取配置
     LoggerFactory.configureDefault()
     val logger = LoggerFactory.getLogger()
+
+    // 独立运行日志：未捕获异常与应用生命周期事件记录到 logs/runtime.log（与业务日志分离）
+    val runtimeLog = FileTarget("logs/runtime.log")
+    val runtimeLogger = LoggerFactory.getLogger("runtime", listOf(runtimeLog))
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        runtimeLogger.error { "未捕获异常（线程 ${thread.name}）：${throwable.stackTraceToString()}" }
+    }
+    runtimeLogger.info { "应用启动" }
 
     // 数据库模块自读 database.properties 并初始化连接池；失败仅告警不阻塞启动
     val database = DatabaseManager()
@@ -62,8 +71,10 @@ fun main() {
         .registerAll(context.beansOf(Controller::class.java))
         .start(registerShutdownHook = false)
 
-    // 统一注册一个关闭钩子，按序关闭资源：先停 HTTP 服务，再关数据库/Redis，最后关闭日志
+    // 统一注册一个关闭钩子，按序关闭资源：先记运行日志，再停 HTTP 服务，再关数据库/Redis，最后关闭日志
     Runtime.getRuntime().addShutdownHook(Thread {
+        runtimeLogger.info { "应用关闭" }
+        runtimeLog.close()
         server.stop()
         database.close()
         redis.close()

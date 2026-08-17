@@ -159,6 +159,20 @@ object LoggerFactory {
         getLogger(clazz.java.name, minLevel)
 
     /**
+     * 获取一个使用独立输出目标的 [Logger] 实例。
+     *
+     * 与全局 [getLogger] 的区别：返回的 Logger 使用传入的 [targets]，
+     * 不随工厂全局目标变化，也不被 [closeAll] 自动关闭（需使用方自行调用 [LogTarget.close] 释放资源）。
+     *
+     * @param name 日志名称
+     * @param targets 该 Logger 专属的输出目标列表
+     * @param minLevel 该记录器的最小日志级别，默认取全局配置 [LogConfig.minLevel]
+     * @return 新创建的 [Logger] 实例
+     */
+    fun getLogger(name: String, targets: List<LogTarget>, minLevel: LogLevel = config.minLevel): Logger =
+        Logger(name, minLevel, targets)
+
+    /**
      * 关闭日志系统：先向所有目标写入一条明确的关闭日志，再释放资源（如文件句柄）。
      *
      * 关闭日志不经过级别过滤，保证总会落盘；写入完成后依次调用每个目标的 [LogTarget.close]。
