@@ -46,14 +46,15 @@ class TokenService(
         return issue(userId)
     }
 
-    /** 吊销：refresh 直接删除；access 若仍有效则写入黑名单（TTL 为剩余有效时长） */
+    /** 吊销：refresh 直接删除；access 若仍有效则写入黑名单（TTL = 剩余有效时长 + buffer） */
     fun revoke(accessToken: String?, refreshToken: String) {
         accessToken?.let { token ->
             val claims = jwt.verify(token)
             if (claims != null) {
                 val remaining = claims.exp - Instant.now().epochSecond
                 if (remaining > 0) {
-                    redis.setex(blacklistKey(claims.jti), remaining, "1")
+                    // 加 buffer 覆盖时钟/取整偏差，确保黑名单覆盖 access 完整剩余有效期
+                    redis.setex(blacklistKey(claims.jti), remaining + BLACKLIST_BUFFER_SECONDS, "1")
                 }
             }
         }
@@ -68,5 +69,10 @@ class TokenService(
         val bytes = ByteArray(32)
         SecureRandom().nextBytes(bytes)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    companion object {
+        /** 黑名单 TTL 的额外缓冲秒数，覆盖时钟/取整偏差 */
+        private const val BLACKLIST_BUFFER_SECONDS = 60L
     }
 }
