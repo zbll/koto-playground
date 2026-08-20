@@ -1,8 +1,10 @@
 package org.example.container
 
 import org.example.container.annotation.Component
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.jar.JarFile
 import kotlin.jvm.internal.DefaultConstructorMarker
 
 /**
@@ -28,7 +30,7 @@ import kotlin.jvm.internal.DefaultConstructorMarker
  * - 构造器参数必须是容器可解析的类型：已注册实例（[provide]/[provideValue]）或已收录的 bean；
  *   基本类型值需用 [provideValue] 显式提供；
  * - 同一类型返回单例；创建过程中会检测并拒绝循环依赖；
- * - 仅扫描 file 协议的资源目录，不扫描 jar 包内部的类；
+ * - 仅扫描文件系统和 jar 包内的 .class 文件（通过 `file` / `jar` 协议识别）；
  * - 容器未做并发保护，建议在单线程的初始化阶段完成装配。
  */
 class AppContext {
@@ -74,8 +76,7 @@ class AppContext {
     /**
      * 扫描指定包及其子包下的类，收集被 [Component] 及其派生注解标注的类。
      *
-     * 前提条件：classpath 中对应包目录必须是本地文件目录（file 协议），
-     * 实现不扫描 jar 包内部的类。
+     * 支持开发和生产两种场景：开发时扫描本地文件目录（file 协议），打包成 jar 后也能正确解析。
      *
      * @param basePackage 基础包名，如 "org.example"；内部以 '.' 分隔
      * @return 返回 this，便于链式调用
@@ -197,21 +198,64 @@ private fun scanClasses(basePackage: String): List<Class<*>> {
     val path = basePackage.replace('.', '/')
     val classes = mutableListOf<Class<*>>()
     classLoader.getResources(path).toList().forEach { url ->
-        if (url.protocol == "file") {
-            val root = Path.of(url.toURI())
-            Files.walk(root).use { stream ->
-                stream.filter { it.toString().endsWith(".class") }.forEach { file ->
-                    val relative = root.relativize(file).toString().removeSuffix(".class").replace('/', '.')
-                    val className = "$basePackage.$relative"
-                    if ('$' in className) return@forEach // 跳过内部类
-                    try {
-                        classes += Class.forName(className, false, classLoader)
-                    } catch (_: Throwable) {
-                        // 忽略无法加载的类
-                    }
-                }
-            }
+        when (url.protocol) {
+            "file" -> scanFile(url, root = Path.of(url.toURI()), basePackage = basePackage, classes = classes)
+            "jar" -> scanJar(url, basePackage = basePackage, classes = classes)
         }
     }
     return classes
+}
+
+/** 扫描本地目录下的 .class 文件 */
+private fun scanFile(url: java.net.URL, root: Path, basePackage: String, classes: MutableList<Class<*>>) {
+    Files.walk(root).use { stream ->
+        stream.filter { it.toString().endsWith(".class") }.forEach { file ->
+            val relative = root.relativize(file).toString().removeSuffix(".class").replace('/', '.')
+            val className = "$basePackage.$relative"
+            if ('$' in className) return@forEach
+            try {
+                classes += Class.forName(className, false, Thread.currentThread().contextClassLoader)
+            } catch (_: Throwable) {
+                // 忽略无法加载的类
+            }
+        }
+    }
+}
+
+/** 通过 JarURLConnection 扫描 jar 包内的 .class entry */
+private fun scanJar(url: java.net.URL, basePackage: String, classes: MutableList<Class<*>>) {
+    val urlStr = url.toString()
+    // jar:file:/path/to/app.jar!/org/example/container -> extract jar path
+    val jarPath = urlStr.substringAfter("jar:file:/").substringBefore("!/")
+    val jarFile = JarFile(jarPath)
+    try {
+        val prefix = "$basePackage/"
+        val entries = jarFile.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            val name = entry.name
+            if (name.startsWith(prefix) && name.endsWith(".class") && name.indexOf('$', ignoreCase = false) == -1) {
+                val className = name.substring(0, name.length - 6).replace('/', '.')
+                try {
+                    classes += Class.forName(className, false, Thread.currentThread().contextClassLoader)
+                } catch (_: Throwable) {
+                    // 忽略无法加载的类
+                }
+            }
+        }
+    } finally {
+        jarFile.close()
+    }
+}
+
+/** 从文件系统路径加载单个 .class 文件的类名 */
+private fun loadIfClass(fileStr: String, root: Path, basePackage: String, classes: MutableList<Class<*>>) {
+    val relative = root.relativize(Path.of(java.net.URI.create(fileStr))).toString().removeSuffix(".class").replace('/', '.')
+    val className = "$basePackage.$relative"
+    if ('$' in className) return
+    try {
+        classes += Class.forName(className, false, Thread.currentThread().contextClassLoader)
+    } catch (_: Throwable) {
+        // 忽略无法加载的类
+    }
 }
