@@ -1,4 +1,4 @@
-# learn-kotlin
+# koto-playground
 
 Kotlin 学习项目：**自研微型 HTTP 框架 + 留言板应用（含双 token 鉴权）**。HTTP 服务器、路由、拦截器、日志、依赖注入容器均为手写实现（零第三方框架依赖），数据库与缓存使用成熟组件。
 
@@ -14,7 +14,7 @@ Kotlin 学习项目：**自研微型 HTTP 框架 + 留言板应用（含双 toke
 ## 模块结构
 
 ```
-learn-kotlin
+koto-playground
 ├── app/                          # 主应用：留言板 + 鉴权业务
 │   ├── controller/               # MessageController、AuthController、UserController
 │   ├── service/                  # MessageService、UserService、TokenService
@@ -43,7 +43,7 @@ learn-kotlin
 ### 前置要求
 
 - JDK 17
-- 本地 MySQL（默认 `127.0.0.1:3306`，库 `learn_kotlin`，账号 `root`/`123456`）
+- 本地 MySQL（默认 `127.0.0.1:3306`，库 `koto_playground`，账号 `root`/`123456`）
 - 本地 Redis（默认 `127.0.0.1:6379`）
 
 > 服务启动时会自动创建 `messages`、`users` 表（`CREATE TABLE IF NOT EXISTS`），无需手动建表。

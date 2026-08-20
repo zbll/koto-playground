@@ -52,7 +52,7 @@ data class DatabaseConfig(
          * `database.properties`。
          *
          * 配置文件为标准 Properties 格式，支持的键及其默认值：
-         * - `db.url`：JDBC URL，默认 `jdbc:mysql://127.0.0.1:3306/learn_kotlin`
+         * - `db.url`：JDBC URL，默认 `jdbc:mysql://127.0.0.1:3306/koto_playground`
          *   （已包含 useSSL=false、characterEncoding=utf8 等常用参数）
          * - `db.user`：用户名，默认 `root`
          * - `db.password`：密码，默认 `123456`
@@ -73,7 +73,7 @@ data class DatabaseConfig(
             return DatabaseConfig(
                 url = props.getProperty(
                     "db.url",
-                    "jdbc:mysql://127.0.0.1:3306/learn_kotlin" +
+                    "jdbc:mysql://127.0.0.1:3306/koto_playground" +
                         "?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8",
                 ),
                 user = props.getProperty("db.user", "root"),

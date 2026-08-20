@@ -4,7 +4,7 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 从 database 模块配置读取本地连接参数（learn_kotlin 库） */
+/** 从 database 模块配置读取本地连接参数（koto_playground 库） */
 class DatabaseManagerTest {
 
     private val config = DatabaseConfig.load()
