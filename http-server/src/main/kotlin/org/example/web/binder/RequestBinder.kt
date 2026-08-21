@@ -93,6 +93,22 @@ object RequestBinder {
     }
 
     /**
+     * 从 URL 路径参数绑定单个简单类型参数。
+     *
+     * 路径参数由路由模板匹配时提取（如 `/user/{id}` 中的 id），此处只做类型转换。
+     *
+     * @param value 路径参数原始字符串
+     * @param clazz 目标类型（String / Int / Long / Boolean 及包装类）
+     * @param name 路径参数名，用于错误信息
+     * @return 转换后的值
+     * @throws RequestBindingException 值无法转换为目标类型时
+     */
+    fun <T : Any> bindPath(value: String, clazz: Class<T>, name: String): T {
+        @Suppress("UNCHECKED_CAST")
+        return convert(value, clazz, name) as T
+    }
+
+    /**
      * 从字段 Map 绑定到 DTO。
      *
      * 选取无 DefaultConstructorMarker 的构造器，按构造器参数上的 [RequestField] 注解
