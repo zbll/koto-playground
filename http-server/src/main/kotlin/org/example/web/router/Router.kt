@@ -3,7 +3,11 @@ package org.example.web.router
 import com.sun.net.httpserver.HttpExchange
 import org.example.web.DefaultErrorHandler
 import org.example.web.ErrorHandler
+import org.example.web.RequestContext
 import org.example.web.Response
+import org.example.web.UnauthorizedException
+import org.example.web.annotation.AUTH_USER_ATTRIBUTE
+import org.example.web.annotation.Auth
 import org.example.web.annotation.DeleteMapping
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PatchMapping
@@ -162,9 +166,11 @@ class Router(
      * 分发请求：匹配路由调用对应方法，未命中返回 404；exchange 生产环境传入真实对象，测试可为 null。
      *
      * 匹配规则：同方法下精确路径优先，其次按 `{name}` 模板匹配。
+     * 认证规则：路由方法或其类标注 [Auth] 时，请求必须携带认证标记（由鉴权拦截器写入），
+     * 否则抛 [UnauthorizedException] 转 401。
      *
-     * 异常映射：绑定失败→400（badRequest），请求体/文件超限→413（payloadTooLarge），
-     * 目标方法内部异常→500（internalError）。
+     * 异常映射：未认证→401（unauthorized），绑定失败→400（badRequest），
+     * 请求体/文件超限→413（payloadTooLarge），目标方法内部异常→500（internalError）。
      *
      * @param httpMethod HTTP 方法（GET / POST / PUT / DELETE / PATCH）
      * @param path 请求路径（不含 query string）
@@ -175,13 +181,39 @@ class Router(
         val matched = resolveRoute(httpMethod, path)
             ?: return errorHandler.notFound(exchange)
         return try {
+            requireAuthenticated(matched.route, exchange)
             matched.route.invoke(exchange, matched.pathParams)
+        } catch (e: UnauthorizedException) {
+            errorHandler.unauthorized(exchange)
         } catch (e: RequestBindingException) {
             errorHandler.badRequest(exchange, e.message ?: "bad request")
         } catch (e: RequestBodyTooLargeException) {
             errorHandler.payloadTooLarge(exchange, e.message ?: "request body too large")
         } catch (e: InvocationTargetException) {
-            errorHandler.internalError(exchange)
+            // 目标方法内部主动抛出的未认证异常同样转 401（如 service 层权限校验）
+            if (e.cause is UnauthorizedException) {
+                errorHandler.unauthorized(exchange)
+            } else {
+                errorHandler.internalError(exchange)
+            }
+        }
+    }
+
+    /**
+     * 校验路由的认证要求：路由方法或其类标注 [Auth] 时，请求必须已认证。
+     *
+     * 认证状态以 [RequestContext] 中的 [AUTH_USER_ATTRIBUTE] 标记判定（由鉴权拦截器
+     * 解析 token 后写入）；不使用 HttpExchange attribute，规避 JDK HttpServer 跨请求泄漏。
+     *
+     * @param route 命中的路由
+     * @param exchange 当前 HTTP 交换对象；测试场景可为 null
+     * @throws UnauthorizedException 标注 [Auth] 但请求无认证标记时
+     */
+    private fun requireAuthenticated(route: Route, exchange: HttpExchange?) {
+        val requiresAuth = route.method.getAnnotation(Auth::class.java) != null ||
+            route.target.javaClass.getAnnotation(Auth::class.java) != null
+        if (requiresAuth && RequestContext.getAttribute(AUTH_USER_ATTRIBUTE) == null) {
+            throw UnauthorizedException()
         }
     }
 

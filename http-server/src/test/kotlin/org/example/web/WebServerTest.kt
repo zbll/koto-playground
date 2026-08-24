@@ -5,12 +5,16 @@ import org.example.logger.LogConfig
 import org.example.logger.LogRecord
 import org.example.logger.LogTarget
 import org.example.logger.LoggerFactory
+import org.example.web.RequestContext
+import org.example.web.annotation.AUTH_USER_ATTRIBUTE
+import org.example.web.annotation.Auth
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PostMapping
 import org.example.web.annotation.RequestBody
 import org.example.web.annotation.RequestField
 import org.example.web.annotation.RequestParam
 import org.example.web.binder.UploadedFile
+import org.example.web.interceptor.Interceptor
 import org.example.web.interceptor.RequestLogInterceptor
 import java.net.HttpURLConnection
 import java.net.URI
@@ -144,6 +148,22 @@ private class BinaryUploadController {
         val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         return Response(200, """{"hex":"$hex","size":${bytes.size}}""")
     }
+}
+
+/** 模拟鉴权拦截器：向 RequestContext 写入认证标记，模拟 AuthInterceptor 行为 */
+private class FakeAuthInterceptor(private val userId: Long? = 42L) : Interceptor {
+    override fun beforeRequest(exchange: HttpExchange): Response? {
+        if (userId != null) RequestContext.setAttribute(AUTH_USER_ATTRIBUTE, userId)
+        return null
+    }
+}
+
+/** @Auth 标注的受保护端点 */
+@Auth
+private class AuthApiController {
+
+    @GetMapping("/auth-me")
+    fun me(): Response = Response(200, "authed")
 }
 
 /** 小上限配置：便于测试读取硬上限 / 非文件部分 / 单文件 各自的上限 */
@@ -403,6 +423,57 @@ class WebServerTest {
             assertEquals(404, connection.responseCode)
             assertEquals(
                 """{"error":"custom 404"}""",
+                connection.errorStream?.bufferedReader()?.readText(),
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `@Auth 路由无认证标记返回 401`() {
+        val server = WebServer(0).register(AuthApiController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/auth-me")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            assertEquals(401, connection.responseCode)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `@Auth 路由带认证标记返回 200`() {
+        val server = WebServer(0)
+            .addInterceptor(FakeAuthInterceptor(42L))
+            .register(AuthApiController())
+            .start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/auth-me")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            assertEquals(200, connection.responseCode)
+            assertEquals("authed", connection.inputStream.bufferedReader().readText())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `自定义 errorHandler 覆盖 @Auth 未认证响应`() {
+        val custom = object : ErrorHandler {
+            override fun unauthorized(exchange: HttpExchange?): Response =
+                Response(401, """{"error":"请先登录"}""")
+        }
+        val server = WebServer(0).errorHandler(custom).register(AuthApiController()).start()
+        try {
+            val connection = URI("http://localhost:${server.actualPort()}/auth-me")
+                .toURL()
+                .openConnection() as HttpURLConnection
+            assertEquals(401, connection.responseCode)
+            assertEquals(
+                """{"error":"请先登录"}""",
                 connection.errorStream?.bufferedReader()?.readText(),
             )
         } finally {

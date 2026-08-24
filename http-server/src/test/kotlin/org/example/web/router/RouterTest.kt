@@ -2,7 +2,11 @@ package org.example.web.router
 
 import com.sun.net.httpserver.HttpExchange
 import org.example.web.ErrorHandler
+import org.example.web.RequestContext
 import org.example.web.Response
+import org.example.web.UnauthorizedException
+import org.example.web.annotation.AUTH_USER_ATTRIBUTE
+import org.example.web.annotation.Auth
 import org.example.web.annotation.DeleteMapping
 import org.example.web.annotation.GetMapping
 import org.example.web.annotation.PatchMapping
@@ -72,6 +76,34 @@ private class UserController {
 
     @GetMapping("/user/{id}")
     fun get(@PathVariable("id") id: Long): Response = Response(200, """{"id":$id}""")
+}
+
+/** @Auth 方法级标注：仅该方法要求认证 */
+private class AuthMethodController {
+
+    @Auth
+    @GetMapping("/me")
+    fun me(): Response = Response(200, "me")
+
+    @GetMapping("/public")
+    fun public(): Response = Response(200, "public")
+}
+
+/** @Auth 类级标注：类内全部方法要求认证 */
+@Auth
+private class AuthClassController {
+
+    @GetMapping("/admin")
+    fun admin(): Response = Response(200, "admin")
+}
+
+/** controller 内部主动抛 UnauthorizedException（如权限校验） */
+private class ThrowingAuthController {
+
+    @GetMapping("/denied")
+    fun denied(): Response {
+        throw UnauthorizedException("无权访问")
+    }
 }
 
 class RouterTest {
@@ -204,6 +236,58 @@ class RouterTest {
         assertFailsWith<IllegalArgumentException> {
             Router().apply { register(InvalidPathController()) }
         }
+    }
+
+    @Test
+    fun `@Auth 路由未认证返回 401`() {
+        val router = Router().apply { register(AuthMethodController()) }
+        assertEquals(401, router.dispatch("GET", "/me", null).status)
+    }
+
+    @Test
+    fun `@Auth 路由带认证标记返回 200`() {
+        val router = Router().apply { register(AuthMethodController()) }
+        try {
+            RequestContext.setAttribute(AUTH_USER_ATTRIBUTE, 42L)
+            val response = router.dispatch("GET", "/me", null)
+            assertEquals(200, response.status)
+            assertEquals("me", response.body)
+        } finally {
+            RequestContext.clear()
+        }
+    }
+
+    @Test
+    fun `类级 @Auth 覆盖类内全部方法`() {
+        val router = Router().apply { register(AuthClassController()) }
+        assertEquals(401, router.dispatch("GET", "/admin", null).status)
+    }
+
+    @Test
+    fun `未标注 @Auth 的路由不受认证限制`() {
+        val router = Router().apply { register(AuthMethodController()) }
+        assertEquals(200, router.dispatch("GET", "/public", null).status)
+    }
+
+    @Test
+    fun `自定义 errorHandler 覆盖 unauthorized 分支`() {
+        val custom = object : ErrorHandler {
+            override fun unauthorized(exchange: HttpExchange?): Response =
+                Response(401, """{"error":"请先登录"}""")
+        }
+        val router = Router().apply {
+            errorHandler(custom)
+            register(AuthMethodController())
+        }
+        val response = router.dispatch("GET", "/me", null)
+        assertEquals(401, response.status)
+        assertEquals("""{"error":"请先登录"}""", response.body)
+    }
+
+    @Test
+    fun `controller 抛 UnauthorizedException 转 401`() {
+        val router = Router().apply { register(ThrowingAuthController()) }
+        assertEquals(401, router.dispatch("GET", "/denied", null).status)
     }
 }
 

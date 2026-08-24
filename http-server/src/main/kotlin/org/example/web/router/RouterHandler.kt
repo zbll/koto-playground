@@ -3,6 +3,7 @@ package org.example.web.router
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpHandler
 import org.example.web.ApiResult
+import org.example.web.RequestContext
 import org.example.web.Response
 import org.example.web.interceptor.Interceptor
 
@@ -37,31 +38,38 @@ class RouterHandler(
      * @param exchange JDK 传入的 HTTP 交换对象
      */
     override fun handle(exchange: HttpExchange) {
-        val method = exchange.requestMethod
-        val path = exchange.requestURI.path
-        // 先缓存请求体（带大小上限）；controller 通过包装后的 exchange 仍能读到完整入参
-        val requestBody = readBodyLimited(exchange) ?: run {
-            respond(exchange, ApiResult.error(413, "请求体过大").toResponse())
-            return
-        }
-        val cachedExchange = CachedHttpExchange(exchange, requestBody)
-
-        // 请求前拦截：任一拦截器返回非 null 即短路，不再执行后续拦截器和 controller
-        for (interceptor in interceptors) {
-            val shortCircuit = try {
-                interceptor.beforeRequest(cachedExchange)
-            } catch (e: Exception) {
-                ApiResult.error(500, "interceptor error").toResponse()
-            }
-            if (shortCircuit != null) {
-                // 短路响应同样经过 after 链，保证日志等拦截器完整处理
-                respond(exchange, applyAfterChain(cachedExchange, shortCircuit))
+        // 入口清空上一请求可能残留的上下文；异常/短路路径由 finally 兜底清理
+        RequestContext.clear()
+        try {
+            val method = exchange.requestMethod
+            val path = exchange.requestURI.path
+            // 先缓存请求体（带大小上限）；controller 通过包装后的 exchange 仍能读到完整入参
+            val requestBody = readBodyLimited(exchange) ?: run {
+                respond(exchange, ApiResult.error(413, "请求体过大").toResponse())
                 return
             }
-        }
+            val cachedExchange = CachedHttpExchange(exchange, requestBody)
 
-        val dispatched = router.dispatch(method, path, cachedExchange)
-        respond(exchange, applyAfterChain(cachedExchange, dispatched))
+            // 请求前拦截：任一拦截器返回非 null 即短路，不再执行后续拦截器和 controller
+            for (interceptor in interceptors) {
+                val shortCircuit = try {
+                    interceptor.beforeRequest(cachedExchange)
+                } catch (e: Exception) {
+                    ApiResult.error(500, "interceptor error").toResponse()
+                }
+                if (shortCircuit != null) {
+                    // 短路响应同样经过 after 链，保证日志等拦截器完整处理
+                    respond(exchange, applyAfterChain(cachedExchange, shortCircuit))
+                    return
+                }
+            }
+
+            val dispatched = router.dispatch(method, path, cachedExchange)
+            respond(exchange, applyAfterChain(cachedExchange, dispatched))
+        } finally {
+            // 请求结束（成功 / 失败 / 短路）时清空线程上下文，防止线程池复用残留
+            RequestContext.clear()
+        }
     }
 
     /**

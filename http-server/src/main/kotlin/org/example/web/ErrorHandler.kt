@@ -54,6 +54,18 @@ interface ErrorHandler {
      * @return 默认返回 500 + `{"error":"internal error"}`
      */
     fun internalError(exchange: HttpExchange?): Response = ApiResult.error(500, "internal error").toResponse()
+
+    /**
+     * 访问标注 [org.example.web.annotation.Auth] 的端点但未认证时的响应。
+     *
+     * 框架在路由分发时发现请求无认证标记，或 controller/service 主动抛出
+     * [UnauthorizedException] 时调用；main 中可通过 [org.example.web.WebServer.errorHandler]
+     * 注册自定义实现覆盖本分支。
+     *
+     * @param exchange 原始（或缓存包装后的）HTTP 交换对象；测试场景可能为 null
+     * @return 默认返回 401 + `{"error":"未登录"}`
+     */
+    fun unauthorized(exchange: HttpExchange?): Response = ApiResult.error(401, "未登录").toResponse()
 }
 
 /**
