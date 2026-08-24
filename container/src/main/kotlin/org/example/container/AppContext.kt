@@ -226,7 +226,8 @@ private fun scanFile(url: java.net.URL, root: Path, basePackage: String, classes
 private fun scanJar(url: java.net.URL, basePackage: String, classes: MutableList<Class<*>>) {
     val urlStr = url.toString()
     // jar:file:/path/to/app.jar!/org/example/container -> extract jar path
-    val jarPath = urlStr.substringAfter("jar:file:/").substringBefore("!/")
+    // 用 "jar:file:"（不带尾部斜杠）截取，保留绝对路径的前导 '/'
+    val jarPath = urlStr.substringAfter("jar:file:").substringBefore("!/")
     val jarFile = JarFile(jarPath)
     try {
         val prefix = "$basePackage/"
